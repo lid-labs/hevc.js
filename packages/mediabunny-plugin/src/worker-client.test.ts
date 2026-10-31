@@ -31,6 +31,14 @@ describe("DecodeWorkerClient", () => {
     expect(worker.terminated).toBe(true);
   });
 
+  it("reports a worker the browser refused to start, which comes with no message", async () => {
+    const worker = new ScriptedWorker();
+    const opening = open(worker);
+    worker.onerror?.({} as { message: string });
+    await expect(opening).rejects.toThrow("HEVC decode worker: failed to start");
+    expect(worker.terminated).toBe(true);
+  });
+
   it("terminates the worker on a decoding error and fails the calls waiting on it", async () => {
     const worker = new ScriptedWorker();
     const opening = open(worker, error => errors.push(error.message));

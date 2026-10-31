@@ -15,11 +15,12 @@ interface DemoResult {
   meanLuma: number;
 }
 
-/** The demo page, decoding in a worker unless told otherwise. */
-async function openDemo(page: Page, { force = false, worker = true } = {}) {
+/** The demo page, decoding in the embedded worker unless told otherwise. */
+async function openDemo(page: Page, { force = false, worker = true, served = false } = {}) {
   const params = new URLSearchParams();
   if (force) params.set('force', '1');
   if (!worker) params.set('worker', '0');
+  if (served) params.set('worker', 'served');
   const query = params.toString();
   await loadDemoPage(page, query ? `mediabunny.html?${query}` : 'mediabunny.html');
   await assertStatus(page, /Ready/);
@@ -43,8 +44,9 @@ const PRESETS = [
 ];
 
 const THREADS = [
-  { name: 'in a worker', worker: true },
-  { name: "on the page's thread", worker: false },
+  { name: 'in the embedded worker', worker: true, served: false },
+  { name: 'in a served worker', worker: true, served: true },
+  { name: "on the page's thread", worker: false, served: false },
 ];
 
 test.describe('Mediabunny plugin', () => {
@@ -53,7 +55,7 @@ test.describe('Mediabunny plugin', () => {
       for (const force of [false, true]) {
         test(`${preset.label}${force ? ', forced' : ''}, ${thread.name} — every frame decoded, in display order`, async ({ page }) => {
           const errors = collectConsoleErrors(page);
-          await openDemo(page, { force, worker: thread.worker });
+          await openDemo(page, { force, worker: thread.worker, served: thread.served });
 
           const result = await decodePreset(page, preset.label);
           expect(result.error).toBeUndefined();
@@ -81,7 +83,7 @@ test.describe('Mediabunny plugin', () => {
     }
 
     test(`decoding flat out ${thread.name} leaves the page responsive`, async ({ page }) => {
-      await openDemo(page, { force: true, worker: thread.worker });
+      await openDemo(page, { force: true, worker: thread.worker, served: thread.served });
       // The longest gap between two animation frames while decoding: the
       // page's thread must keep painting. Measured on an M4 Pro: 9 ms in a
       // worker, ~70 ms on the page's thread, ~1.1 s before the plugin yielded.

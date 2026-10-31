@@ -158,8 +158,8 @@ No player instance needed to attach: hls.js keeps HEVC levels in its ladder as l
 ```js
 import { registerHevcDecoder } from '@hevcjs/mediabunny-plugin';
 
-// decode-worker.js (from this package), hevc-decode.js and .wasm served side by side
-await registerHevcDecoder({ workerUrl: '/decode-worker.js' });
+// Decodes in a worker, nothing to serve: the decoder is embedded in the package
+await registerHevcDecoder();
 ```
 
 Not a player plugin: it registers a custom video decoder with [Mediabunny](https://mediabunny.dev), so reading, converting and extracting frames from HEVC files works where WebCodecs cannot decode HEVC. No transcoding to H.264 here, the decoded frames go to Mediabunny as they are. Profiles the browser decodes natively are left to WebCodecs. Decoding runs in a Web Worker, or on the page's thread without `workerUrl`. See the [plugin README](packages/mediabunny-plugin/README.md).

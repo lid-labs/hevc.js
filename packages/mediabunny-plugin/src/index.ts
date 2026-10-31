@@ -7,7 +7,7 @@
  * ```ts
  * import { registerHevcDecoder } from '@hevcjs/mediabunny-plugin';
  *
- * await registerHevcDecoder({ workerUrl: '/decode-worker.js' });
+ * await registerHevcDecoder();
  * // Mediabunny now decodes HEVC tracks the browser cannot decode itself.
  * ```
  */
@@ -23,7 +23,7 @@ import { packFrame } from "./frames.js";
 import type { PackedFrame } from "./frames.js";
 import { OutputTimestamps } from "./output-timestamps.js";
 import type { SlotTime } from "./output-timestamps.js";
-import { DecodeWorkerClient, createWorker } from "./worker-client.js";
+import { DecodeWorkerClient, createWorker, createWorkerFromScript } from "./worker-client.js";
 
 export interface HevcDecoderPluginOptions extends DecoderOptions {
   /**
@@ -33,13 +33,22 @@ export interface HevcDecoderPluginOptions extends DecoderOptions {
    */
   force?: boolean;
   /**
-   * URL of `decode-worker.js` (shipped in this package's dist/): decodes in a
-   * Web Worker, one per track being decoded, off the page's thread. The worker
-   * loads `wasmUrl`, by default `hevc-decode.js` next to it. Without it, the
-   * page's thread decodes, yielding to the event loop about every 50 ms.
+   * Set to `false` to decode on the page's thread, yielding to the event loop
+   * about every 50 ms, instead of in a Web Worker. The page then has to provide
+   * the decoder: a global `HEVCDecoderModule`, or `wasmUrl`.
+   */
+  worker?: boolean;
+  /**
+   * URL of a served `decode-worker.js` (shipped in this package's dist/), for
+   * a Content Security Policy that refuses blob: workers. Without it, the
+   * worker starts from a script embedded in this package. The served worker
+   * loads `wasmUrl`, by default `hevc-decode.js` next to it.
    */
   workerUrl?: string;
 }
+
+/** The default worker's script: set at build time, absent when running from source. */
+declare const __HEVC_INLINE_WORKER__: string | undefined;
 
 /** Profiles @hevcjs/core decodes: Main and Main 10. */
 const DECODABLE_PROFILES = [1, 2] as const;
@@ -53,11 +62,19 @@ const PROBE_CODECS: Record<(typeof DECODABLE_PROFILES)[number], string> = {
 /** How long the page's thread decodes before it lets the page paint and handle input. */
 const YIELD_EVERY_MS = 50;
 
+interface WorkerSettings {
+  start: () => Promise<Worker> | Worker;
+  /** Absolute URLs, the worker may run from a blob URL; null when its script embeds the decoder */
+  wasmUrl: string | null;
+  wasmBinaryUrl: string | null;
+  embedded: boolean;
+}
+
 interface Settings {
   /** For the page's thread */
   decoderOptions: DecoderOptions;
-  /** For a decode worker: absolute URLs, the worker may run from a blob URL */
-  worker: { workerUrl: string; wasmUrl: string; wasmBinaryUrl: string } | null;
+  /** For a decode worker; null: the page's thread decodes */
+  worker: WorkerSettings | null;
   /** Profiles this plugin claims: the decodable ones WebCodecs cannot decode, or all of them when forced */
   profiles: Set<number>;
   /** Whether VideoFrame accepts I420P10; when it does not, 10-bit output is scaled down to 8 bits */
@@ -87,23 +104,42 @@ export function registerHevcDecoder(options: HevcDecoderPluginOptions = {}): Pro
 }
 
 async function register(options: HevcDecoderPluginOptions): Promise<void> {
-  const { force = false, workerUrl, ...decoderOptions } = options;
+  const { force = false, worker: useWorker = true, workerUrl, ...decoderOptions } = options;
 
   const profiles = new Set<number>();
   for (const profile of DECODABLE_PROFILES) {
     if (force || !(await nativelyDecodes(PROBE_CODECS[profile]))) profiles.add(profile);
   }
 
-  let worker: Settings["worker"] = null;
-  if (workerUrl !== undefined) {
-    const absWorkerUrl = absolute(workerUrl);
-    const wasmUrl = absolute(decoderOptions.wasmUrl ?? "hevc-decode.js", absWorkerUrl);
-    const wasmBinaryUrl = absolute(decoderOptions.wasmBinaryUrl ?? "hevc-decode.wasm", wasmUrl);
-    worker = { workerUrl: absWorkerUrl, wasmUrl, wasmBinaryUrl };
+  const worker = useWorker ? workerSettings(workerUrl, decoderOptions) : null;
+  if (!useWorker && workerUrl !== undefined) {
+    throw new Error("registerHevcDecoder: `workerUrl` cannot be combined with `worker: false`");
   }
 
   settings = { decoderOptions, worker, profiles, i420p10: supportsI420P10() };
   registerDecoder(HevcDecoder);
+}
+
+function workerSettings(workerUrl: string | undefined, { wasmUrl, wasmBinaryUrl }: DecoderOptions): WorkerSettings | null {
+  if (workerUrl !== undefined) {
+    const absWorkerUrl = absolute(workerUrl);
+    const absWasmUrl = absolute(wasmUrl ?? "hevc-decode.js", absWorkerUrl);
+    return {
+      start: () => createWorker(absWorkerUrl),
+      wasmUrl: absWasmUrl,
+      wasmBinaryUrl: absolute(wasmBinaryUrl ?? "hevc-decode.wasm", absWasmUrl),
+      embedded: false,
+    };
+  }
+
+  // No Web Worker (Node) or running from source: the page's thread decodes
+  if (typeof Worker === "undefined" || typeof __HEVC_INLINE_WORKER__ !== "string") return null;
+  if (wasmUrl !== undefined || wasmBinaryUrl !== undefined) {
+    // The embedded worker would ignore them without a word
+    throw new Error("registerHevcDecoder: `wasmUrl` and `wasmBinaryUrl` need `workerUrl` or `worker: false`");
+  }
+  const script = __HEVC_INLINE_WORKER__;
+  return { start: () => createWorkerFromScript(script), wasmUrl: null, wasmBinaryUrl: null, embedded: true };
 }
 
 function absolute(url: string, base?: string): string {
@@ -155,21 +191,27 @@ class HevcDecoder extends CustomVideoDecoder {
     this._colorSpace = frameColorSpace(this.config.colorSpace);
 
     if (worker) {
-      this._worker = await DecodeWorkerClient.open(
-        await createWorker(worker.workerUrl),
-        {
-          wasmUrl: worker.wasmUrl,
-          wasmBinaryUrl: worker.wasmBinaryUrl,
-          nalLengthSize: stream.nalLengthSize,
-          parameterSets: stream.parameterSets,
-          i420p10,
-        },
-        (suppressed, frames) => {
-          this._timestamps.noteSuppressed(suppressed);
-          this._emit(frames);
-        },
-        error => this.onError(error),
-      );
+      try {
+        this._worker = await DecodeWorkerClient.open(
+          await worker.start(),
+          {
+            wasmUrl: worker.wasmUrl,
+            wasmBinaryUrl: worker.wasmBinaryUrl,
+            nalLengthSize: stream.nalLengthSize,
+            parameterSets: stream.parameterSets,
+            i420p10,
+          },
+          (suppressed, frames) => {
+            this._timestamps.noteSuppressed(suppressed);
+            this._emit(frames);
+          },
+          error => this.onError(error),
+        );
+      } catch (error) {
+        if (!worker.embedded) throw error;
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new Error(`${reason} (a Content Security Policy must allow \`worker-src blob:\`, or pass \`workerUrl\`)`);
+      }
       return;
     }
 

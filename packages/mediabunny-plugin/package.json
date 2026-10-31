@@ -42,8 +42,9 @@
     "url": "https://github.com/lid-labs/hevc.js/issues"
   },
   "scripts": {
-    "build": "tsup && tsc -p tsconfig.build.json && mv dist/decode-worker.global.js dist/decode-worker.js && mv dist/decode-worker.global.js.map dist/decode-worker.js.map",
-    "dev": "tsup --watch",
+    "build:worker": "tsup --config tsup.worker.config.ts && mv dist/decode-worker.global.js dist/decode-worker.js && mv dist/decode-worker.global.js.map dist/decode-worker.js.map",
+    "build": "pnpm build:worker && tsup && tsc -p tsconfig.build.json",
+    "dev": "pnpm build:worker && tsup --watch",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
