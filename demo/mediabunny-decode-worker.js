@@ -354,8 +354,8 @@
     const handle = async (message) => {
       switch (message.type) {
         case "init": {
-          if (typeof importScripts === "function") importScripts(message.wasmUrl);
-          decoder = await HEVCDecoder.create({ wasmBinaryUrl: message.wasmBinaryUrl });
+          if (message.wasmUrl !== null && typeof importScripts === "function") importScripts(message.wasmUrl);
+          decoder = await HEVCDecoder.create({ wasmBinaryUrl: message.wasmBinaryUrl ?? void 0 });
           nalLengthSize = message.nalLengthSize;
           i420p10 = message.i420p10;
           if (message.parameterSets) decoder.feed(message.parameterSets);
