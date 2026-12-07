@@ -269,6 +269,32 @@ describe("extractTfdt", () => {
     expect(extractTfdt(seg)).toBeNull();
   });
 
+  // version 0 + flags, then track_ID
+  const tfhd = (trackId: number) => box("tfhd", u32(0), u32(trackId));
+  const fragment = (trackId: number, tfdt: Uint8Array) =>
+    concat(box("moof", box("traf", tfhd(trackId), tfdt)), box("mdat", u32(0)));
+
+  it("reads the first tfdt of a segment made of several fragments of one track", () => {
+    const seg = concat(
+      fragment(1, tfdtV0(4800)),
+      fragment(1, tfdtV0(5312)),
+      fragment(1, tfdtV0(5824)),
+    );
+    expect(extractTfdt(seg)).toBe(4800);
+  });
+
+  it("returns null for muxed A/V segments with one moof per track", () => {
+    const seg = concat(fragment(1, tfdtV0(48000)), fragment(2, tfdtV0(90000)));
+    expect(extractTfdt(seg)).toBeNull();
+  });
+
+  it("does not fall back to a later fragment when the first tfdt is unreadable", () => {
+    // A later tfdt is the start of that fragment, not of the segment.
+    const v2 = box("tfdt", u32(0x02000000), u32(4800));
+    const seg = concat(fragment(1, v2), fragment(1, tfdtV0(5312)));
+    expect(extractTfdt(seg)).toBeNull();
+  });
+
   it("never scans mdat payloads for stray tfdt byte patterns", () => {
     const fakeTfdtBytes = box("tfdt", u32(0), u32(123456));
     const seg = concat(box("moof", box("traf", tfdtV0(9000))), box("mdat", fakeTfdtBytes));

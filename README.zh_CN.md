@@ -38,7 +38,7 @@
 
 - **摄像头与低延迟传输** — RTSP、FLV、WebSocket、WebRTC。没有对应的插件，而且按分片转码会带来权衡段落中测得的首片 2-3 秒延迟，实时监控流未必能接受。[h265web.js](https://github.com/numberwolf/h265web.js) 的文档声明支持 FLV、WebSocket 和 WebRTC/WHEP。
 - **HEVC-in-TS** — 尚未验证，见 [ROADMAP.md](ROADMAP.md)。这里的 HLS 指 fMP4。
-- **低延迟 DASH 和 HLS** — LL-HLS、LL-DASH 和分块 CMAF。按分片转码的模式不适用于部分分块。
+- **低延迟 DASH 和 HLS** — LL-HLS、LL-DASH 和分块 CMAF。按分片转码的模式不适用于部分分块。由多个 CMAF 分块组成的完整分片可以播放；逐块追加则不支持。
 
 ---
 
@@ -405,7 +405,7 @@ npx serve demo      # 打开 http://localhost:3000
 
 ## 许可证
 
-MIT — 详见 [LICENSE](LICENSE)。
+MIT — 详见 [LICENSE](LICENSE)。hevc.js 由 Lion informatique et Développement(LID)开发和维护。
 
 HEVC/H.265 可能涉及由 Access Advance 等专利池管理的专利。本软件是一个独立实现,不包含也不授予任何专利许可。用户有责任在其所在司法管辖区和使用场景下评估专利义务。
 

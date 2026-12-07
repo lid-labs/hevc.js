@@ -27,22 +27,62 @@ permissions:
   contents: read
 
 jobs:
+  # Gate for pull requests that only touch documentation. Jobs are skipped with
+  # `if:` rather than the workflow with `paths-ignore`: a skipped job reports as
+  # passed, whereas a skipped workflow leaves the required checks pending and
+  # the pull request unmergeable. Every other event runs everything.
+  changes:
+    name: Changed paths
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A failed API call stops this job (bash -e) instead of reading an empty
+          # list as "docs only". The jobs below then run anyway, because they test
+          # `needs.changes.result != 'success'`: a failed gate must never turn into
+          # skipped jobs, which count as passed.
+          files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate -q '.[] | .filename, (.previous_filename // empty)')
+          # Anything that is neither Markdown nor under docs/ counts as code.
+          if grep -qvE '\.md$|^docs/' <<< "$files"; then code=true; else code=false; fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   build-native:
     runs-on: ubuntu-latest
     strategy:
       matrix:
         build_type: [Debug, Release]
+    needs: changes
+    if: ${{ !cancelled() }}
+    # The gate is on the steps, not the job: a matrix job skipped before it
+    # expands reports as "build-native" and leaves the required checks
+    # "build-native (Debug)" and "(Release)" pending.
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.changes.result != 'success' || needs.changes.outputs.code == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Configure
+        if: needs.changes.result != 'success' || needs.changes.outputs.code == 'true'
         run: cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
 
       - name: Build
+        if: needs.changes.result != 'success' || needs.changes.outputs.code == 'true'
         run: cmake --build build --parallel
 
       - name: Upload build artifact
-        if: matrix.build_type == 'Debug'
+        if: (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') && matrix.build_type == 'Debug'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hevc-decode-debug
@@ -50,6 +90,8 @@ jobs:
 
   build-wasm:
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -76,14 +118,11 @@ jobs:
       # happened to commit. It is what a reader consults to answer "what does the
       # shipped decoder contain", and it answered wrong for months (#254).
       #
-      # This compares the build just produced against the committed bytes, which
-      # only works if the build is reproducible. Two container builds on the same
-      # machine give identical bytes; whether this runner's native emsdk 6.0.8
-      # agrees with a container on another host is what continue-on-error is here
-      # to find out. Once it has been green across a few PRs, drop that line and
-      # make the check required — until then a red run is information, not a block.
+      # This compares the build just produced against the committed bytes, so it
+      # depends on the build being reproducible. It is: this runner's native emsdk
+      # 6.0.8 matched a container build from another host on ubuntu-24.04 and again
+      # on ubuntu-26.04, so a red run is a stale binary and blocks the PR (#254).
       - name: Committed WASM matches the sources
-        continue-on-error: true
         run: |
           stale=""
           for copy in packages/core/wasm/hevc-decode.wasm demo/hevc-decode.wasm; do
@@ -146,7 +185,8 @@ jobs:
   decoder-output-diff:
     name: Decoder output diff
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: ${{ github.event_name == 'pull_request' && (!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true')) }}
     # Two builds and 42 decodes measured 1m12s on this repository, the 4K stream
     # included; this only bounds a decoder that loops on one, which would
     # otherwise hold a runner for the six-hour default.

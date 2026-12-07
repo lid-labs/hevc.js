@@ -38,7 +38,7 @@ See [ROADMAP.md](ROADMAP.md) for what's next.
 
 - **Camera and low-latency transports** — RTSP, FLV, WebSocket, WebRTC. No plugin exists for them, and transcoding a segment at a time adds the 2-3s first-segment delay measured under Tradeoff, which a live camera feed may not tolerate. [h265web.js](https://github.com/numberwolf/h265web.js) documents FLV, WebSocket and WebRTC/WHEP support.
 - **HEVC-in-TS** — unvalidated, see [ROADMAP.md](ROADMAP.md). HLS here means fMP4.
-- **Low-latency DASH and HLS** — LL-HLS, LL-DASH and chunked CMAF. The segment-at-a-time model does not apply to partial chunks.
+- **Low-latency DASH and HLS** — LL-HLS, LL-DASH and chunked CMAF. The segment-at-a-time model does not apply to partial chunks. A whole segment made of several CMAF chunks plays; appending it chunk by chunk does not.
 
 ---
 
@@ -507,7 +507,7 @@ Thanks goes to these people ([emoji key](https://allcontributors.org/docs/en/emo
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). hevc.js is developed and maintained by Lion informatique et Développement (LID).
 
 HEVC/H.265 may be covered by patents managed by Access Advance and other patent pools. This software is an independent implementation and does not include or grant any patent license. Users are responsible for evaluating patent obligations in their jurisdiction and use case.
 
