@@ -222,6 +222,9 @@ jobs:
           echo "ms=$MS" >> "$GITHUB_OUTPUT"
 
       - name: Post benchmark results to PR
+        # A fork's pull request gets a read-only token: commenting would 403.
+        # The figures are still in the benchmark steps' logs.
+        if: github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           FPS_1080P: ${{ steps.bench_1080p.outputs.fps }}
