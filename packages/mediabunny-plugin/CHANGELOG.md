@@ -1,5 +1,13 @@
 # @hevcjs/mediabunny-plugin
 
+## 0.1.5
+
+### Patch Changes
+
+- [#404](https://github.com/lid-labs/hevc.js/pull/404) [`883d222`](https://github.com/lid-labs/hevc.js/commit/883d2223ab87270a3b9e2e430cf4ba2c03ad4dbf) Thanks [@kshmidt](https://github.com/kshmidt)! - Decoded frames carry the track's colour space, which Mediabunny reads from the container's `colr` box and the SPS. They used to take the `VideoFrame` default, BT.709 limited range, which washed out HLG and PQ video and clipped the shadows and highlights of full-range video.
+- Updated dependencies [[`adb3898`](https://github.com/lid-labs/hevc.js/commit/adb3898b3eb4dfb8d500bae795da07ba74a8b00c)]:
+  - @hevcjs/core@1.9.2
+
 ## 0.1.4
 
 ### Patch Changes

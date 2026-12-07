@@ -1,5 +1,12 @@
 # @hevcjs/dashjs-plugin
 
+## 1.1.19
+
+### Patch Changes
+
+- Updated dependencies [[`adb3898`](https://github.com/lid-labs/hevc.js/commit/adb3898b3eb4dfb8d500bae795da07ba74a8b00c)]:
+  - @hevcjs/core@1.9.2
+
 ## 1.1.18
 
 ### Patch Changes
