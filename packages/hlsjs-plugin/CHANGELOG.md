@@ -1,5 +1,12 @@
 # @hevcjs/hlsjs-plugin
 
+## 0.1.16
+
+### Patch Changes
+
+- Updated dependencies [[`adb3898`](https://github.com/lid-labs/hevc.js/commit/adb3898b3eb4dfb8d500bae795da07ba74a8b00c)]:
+  - @hevcjs/core@1.9.2
+
 ## 0.1.15
 
 ### Patch Changes

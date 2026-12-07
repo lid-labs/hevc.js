@@ -1,5 +1,11 @@
 # @hevcjs/core
 
+## 1.9.2
+
+### Patch Changes
+
+- [#425](https://github.com/lid-labs/hevc.js/pull/425) [`adb3898`](https://github.com/lid-labs/hevc.js/commit/adb3898b3eb4dfb8d500bae795da07ba74a8b00c) Thanks [@privaloops](https://github.com/privaloops)! - Place segments made of several fragments (CMAF chunks) at their own decode time. Their `tfdt` was ignored, so after a seek the transcoded media was appended at the end of the buffer and playback did not resume.
+
 ## 1.9.1
 
 ### Patch Changes
