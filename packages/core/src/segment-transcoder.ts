@@ -986,13 +986,16 @@ export function rebaseSamplesToTfdt(
 }
 
 /**
- * Extract baseMediaDecodeTime by structurally walking moof → traf → tfdt.
+ * Extract the baseMediaDecodeTime of a segment's first fragment by
+ * structurally walking moof → traf → tfdt. A segment may carry many fragments
+ * (CMAF chunks); it starts where the first one does.
  *
  * Strict on purpose — a wrong tfdt now shifts every sample of the segment
  * (see rebaseSamplesToTfdt), so any ambiguity disables the rebase instead
  * of corrupting it. Returns null when:
- *  - the moof holds more than one traf (muxed A/V segment: the first tfdt
- *    could be the audio track's, in a different timescale);
+ *  - there are several trafs not all proven, by their tfhd track_ID, to be of
+ *    one track (muxed A/V segment: the first tfdt could be the audio track's,
+ *    in a different timescale);
  *  - the tfdt box is truncated or has an unknown version;
  *  - the 64-bit value exceeds Number.MAX_SAFE_INTEGER.
  * Only box headers are inspected — mdat payloads are never scanned, so a
@@ -1021,14 +1024,19 @@ export function extractTfdt(data: Uint8Array): number | null {
 
   let tfdt: number | null = null;
   let trafCount = 0;
+  const trackIds = new Set<number | null>(); // null: traf with no readable tfhd
 
   eachBox(0, len, (type, start, end) => {
     if (type !== 0x6d6f6f66) return; // 'moof'
     eachBox(start, end, (childType, childStart, childEnd) => {
       if (childType !== 0x74726166) return; // 'traf'
-      trafCount++;
+      const isFirstTraf = ++trafCount === 1;
+      let trackId: number | null = null;
       eachBox(childStart, childEnd, (boxType, boxStart, boxEnd) => {
-        if (boxType !== 0x74666474) return; // 'tfdt'
+        if (boxType === 0x74666864 && boxStart + 8 <= boxEnd) { // 'tfhd'
+          trackId = view.getUint32(boxStart + 4);
+        }
+        if (boxType !== 0x74666474 || !isFirstTraf) return; // 'tfdt'
         const version = data[boxStart];
         if (version === 1 && boxStart + 12 <= boxEnd) {
           const hi = view.getUint32(boxStart + 4);
@@ -1040,8 +1048,10 @@ export function extractTfdt(data: Uint8Array): number | null {
         }
         // unknown version or truncated box → leave tfdt as-is (null)
       });
+      trackIds.add(trackId);
     });
   });
 
-  return trafCount === 1 ? tfdt : null;
+  const oneTrack = trafCount === 1 || (trackIds.size === 1 && !trackIds.has(null));
+  return oneTrack ? tfdt : null;
 }

@@ -12225,13 +12225,18 @@ var HevcHls = (() => {
     };
     let tfdt = null;
     let trafCount = 0;
+    const trackIds = /* @__PURE__ */ new Set();
     eachBox(0, len, (type, start2, end) => {
       if (type !== 1836019558) return;
       eachBox(start2, end, (childType, childStart, childEnd) => {
         if (childType !== 1953653094) return;
-        trafCount++;
+        const isFirstTraf = ++trafCount === 1;
+        let trackId = null;
         eachBox(childStart, childEnd, (boxType, boxStart, boxEnd) => {
-          if (boxType !== 1952867444) return;
+          if (boxType === 1952868452 && boxStart + 8 <= boxEnd) {
+            trackId = view.getUint32(boxStart + 4);
+          }
+          if (boxType !== 1952867444 || !isFirstTraf) return;
           const version = data[boxStart];
           if (version === 1 && boxStart + 12 <= boxEnd) {
             const hi = view.getUint32(boxStart + 4);
@@ -12242,9 +12247,11 @@ var HevcHls = (() => {
             tfdt = view.getUint32(boxStart + 4);
           }
         });
+        trackIds.add(trackId);
       });
     });
-    return trafCount === 1 ? tfdt : null;
+    const oneTrack = trafCount === 1 || trackIds.size === 1 && !trackIds.has(null);
+    return oneTrack ? tfdt : null;
   }
   var SELF_CONTAINED_NAL_TYPES = /* @__PURE__ */ new Set([
     16,
