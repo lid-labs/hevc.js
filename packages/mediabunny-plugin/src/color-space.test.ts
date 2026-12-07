@@ -26,6 +26,11 @@ describe("frameColorSpace", () => {
     });
   });
 
+  it("replaces an RGB matrix, which cannot describe the YUV frames", () => {
+    const rgb = "rgb" as VideoMatrixCoefficients;
+    expect(frameColorSpace({ matrix: rgb, fullRange: true })).toEqual({ ...REC709, fullRange: true });
+  });
+
   it("treats null members as left out", () => {
     const pq = "pq" as VideoTransferCharacteristics;
     expect(frameColorSpace({ primaries: null, transfer: pq, matrix: null, fullRange: null }))
