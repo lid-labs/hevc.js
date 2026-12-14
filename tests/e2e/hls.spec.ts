@@ -83,6 +83,45 @@ test.describe('hls.js Player', () => {
     expect(audioBytes, 'muxed audio must decode').toBeGreaterThan(0);
   });
 
+  // Same seek on a muxed rendition: each of the two tracks has its own tfdt and
+  // timescale, and both must be rebased or playback stalls at the target.
+  test('muxed A/V — out-of-buffer seek resumes playback at the target', async ({ page }) => {
+    test.setTimeout(90_000);
+
+    await loadDemoPage(page, 'hls.html');
+    await enableForceTranscode(page);
+    // Keep the 6s stream from buffering whole, so the target stays out of reach.
+    await page.evaluate(() => {
+      const hlsCtor = (window as unknown as { Hls: { DefaultConfig: Record<string, unknown> } }).Hls;
+      hlsCtor.DefaultConfig = { ...hlsCtor.DefaultConfig, maxBufferLength: 1, maxMaxBufferLength: 1 };
+    });
+    await loadPreset(page, 'Muxed A/V (6s)');
+
+    await page.waitForFunction(
+      () => {
+        const v = document.querySelector<HTMLVideoElement>('#player');
+        return !!v && v.currentTime > 0.5 && !v.paused;
+      },
+      { timeout: 45_000 },
+    );
+
+    const bufferedEnd = await page.evaluate(() => {
+      const v = document.querySelector<HTMLVideoElement>('#player')!;
+      const end = v.buffered.end(v.buffered.length - 1);
+      v.currentTime = 4.2;
+      return end;
+    });
+    expect(bufferedEnd, 'the seek target must not be buffered yet').toBeLessThan(4.2);
+
+    await page.waitForFunction(
+      () => {
+        const v = document.querySelector<HTMLVideoElement>('#player')!;
+        return !v.error && v.currentTime > 5.2;
+      },
+      { timeout: 30_000 },
+    );
+  });
+
   // Regression: out-of-buffer seek. hls.js >=1.6.6 repositions without
   // abort() or a timestampOffset write, relying on the segment tfdt alone.
   // The transcoder must rebase mp4box's cumulative clock onto that tfdt or
