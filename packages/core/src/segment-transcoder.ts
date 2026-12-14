@@ -270,11 +270,22 @@ export class SegmentTranscoder {
     // 1. Demux → samples with NAL units
     const tDemux0 = performance.now();
     const samples = this._demuxer.parseSegment(data);
+    // Taken with the video samples: left in the demuxer by an early return
+    // below, they would be muxed into the next segment.
+    const audioSamples = this._demuxer.drainAudioSamples();
     if (samples.length === 0) return null;
     const tDemuxEnd = performance.now();
 
-    // Extract absolute base decode time from tfdt box (mp4box.js DTS breaks after seek)
-    const segmentBaseTime = rebaseSamplesToTfdt(samples, extractTfdt(data));
+    // Extract absolute base decode times from the tfdt boxes (mp4box.js DTS
+    // breaks after seek). Each track of a muxed segment has its own, in its own
+    // timescale. Both are rebased or neither: one alone would break A/V sync.
+    const videoTfdt = extractTfdt(data, samples[0]!.trackId);
+    const audioTfdt = audioSamples.length > 0
+      ? extractTfdt(data, this._demuxer.audioTrack!.trackId)
+      : null;
+    const inSync = audioSamples.length === 0 || (videoTfdt !== null && audioTfdt !== null);
+    const segmentBaseTime = rebaseSamplesToTfdt(samples, inSync ? videoTfdt : null);
+    rebaseSamplesToTfdt(audioSamples, inSync ? audioTfdt : null);
 
     // Auto-detect fps from first sample duration (DASH/HLS are CFR, so representative)
     if (!this._fpsAutoDetected && !this._config.fps && samples[0]!.duration > 0) {
@@ -413,7 +424,6 @@ export class SegmentTranscoder {
     // The first output frame's timestamp is the segment's base decode time
     const muxBaseTime = assigned.length > 0 ? assigned[0]!.pts : segmentBaseTime;
     let mediaSegment: Uint8Array;
-    const audioSamples = this._audioConfig ? this._demuxer.drainAudioSamples() : [];
     if (this._audioConfig && audioSamples.length > 0) {
       // Muxed A/V: re-mux the transcoded video with the pass-through audio.
       // Audio keeps its own timeline (its own timescale + tfdt).
@@ -485,7 +495,7 @@ export class SegmentTranscoder {
     if (samples.length === 0) return;
     const tDemuxEnd = performance.now();
 
-    const segmentBaseTime = rebaseSamplesToTfdt(samples, extractTfdt(data));
+    const segmentBaseTime = rebaseSamplesToTfdt(samples, extractTfdt(data, samples[0]!.trackId));
 
     if (!this._fpsAutoDetected && !this._config.fps && samples[0]!.duration > 0) {
       this._fps = this._timescale / samples[0]!.duration;
@@ -986,23 +996,23 @@ export function rebaseSamplesToTfdt(
 }
 
 /**
- * Extract the baseMediaDecodeTime of a segment's first fragment by
- * structurally walking moof → traf → tfdt. A segment may carry many fragments
- * (CMAF chunks); it starts where the first one does.
+ * Extract the baseMediaDecodeTime of one track's first fragment in a segment,
+ * by structurally walking moof → traf → tfdt and matching the traf on its
+ * tfhd track_ID. A segment may carry many fragments (CMAF chunks) and, when
+ * muxed, one traf per track: each track starts where its first traf does, in
+ * its own timescale.
  *
- * Strict on purpose — a wrong tfdt now shifts every sample of the segment
- * (see rebaseSamplesToTfdt), so any ambiguity disables the rebase instead
- * of corrupting it. Returns null when:
- *  - there are several trafs not all proven, by their tfhd track_ID, to be of
- *    one track (muxed A/V segment: the first tfdt could be the audio track's,
- *    in a different timescale);
- *  - the tfdt box is truncated or has an unknown version;
+ * Strict on purpose — a wrong tfdt shifts every sample of the track (see
+ * rebaseSamplesToTfdt), so any doubt disables the rebase instead of corrupting
+ * it. Returns null when:
+ *  - no traf carries a tfhd with this track_ID;
+ *  - the first one has no tfdt, a truncated one or an unknown version;
  *  - the 64-bit value exceeds Number.MAX_SAFE_INTEGER.
  * Only box headers are inspected — mdat payloads are never scanned, so a
  * stray 'tfdt' byte pattern inside media data can't produce a false hit.
  * Exported for tests.
  */
-export function extractTfdt(data: Uint8Array): number | null {
+export function extractTfdt(data: Uint8Array, trackId: number): number | null {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const len = data.byteLength;
 
@@ -1023,35 +1033,35 @@ export function extractTfdt(data: Uint8Array): number | null {
   };
 
   let tfdt: number | null = null;
-  let trafCount = 0;
-  const trackIds = new Set<number | null>(); // null: traf with no readable tfhd
+  let found = false;
 
   eachBox(0, len, (type, start, end) => {
     if (type !== 0x6d6f6f66) return; // 'moof'
     eachBox(start, end, (childType, childStart, childEnd) => {
-      if (childType !== 0x74726166) return; // 'traf'
-      const isFirstTraf = ++trafCount === 1;
-      let trackId: number | null = null;
+      if (childType !== 0x74726166 || found) return; // 'traf'
+      let trafTrackId: number | null = null;
+      let trafTfdt: number | null = null;
       eachBox(childStart, childEnd, (boxType, boxStart, boxEnd) => {
         if (boxType === 0x74666864 && boxStart + 8 <= boxEnd) { // 'tfhd'
-          trackId = view.getUint32(boxStart + 4);
+          trafTrackId = view.getUint32(boxStart + 4);
         }
-        if (boxType !== 0x74666474 || !isFirstTraf) return; // 'tfdt'
+        if (boxType !== 0x74666474) return; // 'tfdt'
         const version = data[boxStart];
         if (version === 1 && boxStart + 12 <= boxEnd) {
           const hi = view.getUint32(boxStart + 4);
           const lo = view.getUint32(boxStart + 8);
           const value = hi * 0x100000000 + lo;
-          tfdt = Number.isSafeInteger(value) ? value : null;
+          trafTfdt = Number.isSafeInteger(value) ? value : null;
         } else if (version === 0 && boxStart + 8 <= boxEnd) {
-          tfdt = view.getUint32(boxStart + 4);
+          trafTfdt = view.getUint32(boxStart + 4);
         }
-        // unknown version or truncated box → leave tfdt as-is (null)
+        // unknown version or truncated box → leave it null
       });
-      trackIds.add(trackId);
+      if (trafTrackId !== trackId) return;
+      found = true;
+      tfdt = trafTfdt;
     });
   });
 
-  const oneTrack = trafCount === 1 || (trackIds.size === 1 && !trackIds.has(null));
-  return oneTrack ? tfdt : null;
+  return tfdt;
 }

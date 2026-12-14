@@ -252,27 +252,37 @@ describe("extractTfdt", () => {
     return out;
   };
 
+  // version 0 + flags, then track_ID
+  const tfhd = (trackId: number) => box("tfhd", u32(0), u32(trackId));
+  const traf = (trackId: number, tfdt: Uint8Array) => box("traf", tfhd(trackId), tfdt);
+  const fragment = (trackId: number, tfdt: Uint8Array) =>
+    concat(box("moof", traf(trackId, tfdt)), box("mdat", u32(0)));
+
   it("reads a version-0 tfdt from a single-traf moof", () => {
-    const seg = concat(box("moof", box("traf", tfdtV0(434000))), box("mdat", u32(0)));
-    expect(extractTfdt(seg)).toBe(434000);
+    expect(extractTfdt(fragment(1, tfdtV0(434000)), 1)).toBe(434000);
   });
 
   it("reads a 64-bit version-1 tfdt", () => {
-    const seg = box("moof", box("traf", tfdtV1(1, 500)));
-    expect(extractTfdt(seg)).toBe(0x100000000 + 500);
+    expect(extractTfdt(box("moof", traf(1, tfdtV1(1, 500))), 1)).toBe(0x100000000 + 500);
   });
 
-  it("returns null for muxed A/V segments (two traf boxes)", () => {
-    // The first tfdt could belong to the audio track (other timescale) —
-    // rebasing video samples with it would corrupt the whole segment.
-    const seg = box("moof", box("traf", tfdtV0(48000)), box("traf", tfdtV0(90000)));
-    expect(extractTfdt(seg)).toBeNull();
+  it("reads each track of a muxed moof on its own traf", () => {
+    const seg = box("moof", traf(2, tfdtV0(48000)), traf(1, tfdtV0(90000)));
+    expect(extractTfdt(seg, 1)).toBe(90000);
+    expect(extractTfdt(seg, 2)).toBe(48000);
   });
 
-  // version 0 + flags, then track_ID
-  const tfhd = (trackId: number) => box("tfhd", u32(0), u32(trackId));
-  const fragment = (trackId: number, tfdt: Uint8Array) =>
-    concat(box("moof", box("traf", tfhd(trackId), tfdt)), box("mdat", u32(0)));
+  it("reads each track of a muxed segment with one moof per track", () => {
+    const seg = concat(fragment(1, tfdtV0(90000)), fragment(2, tfdtV0(48000)));
+    expect(extractTfdt(seg, 1)).toBe(90000);
+    expect(extractTfdt(seg, 2)).toBe(48000);
+  });
+
+  it("returns null for a track the segment does not carry", () => {
+    expect(extractTfdt(fragment(1, tfdtV0(9000)), 2)).toBeNull();
+    // A traf without a tfhd names no track
+    expect(extractTfdt(box("moof", box("traf", tfdtV0(9000))), 1)).toBeNull();
+  });
 
   it("reads the first tfdt of a segment made of several fragments of one track", () => {
     const seg = concat(
@@ -280,49 +290,90 @@ describe("extractTfdt", () => {
       fragment(1, tfdtV0(5312)),
       fragment(1, tfdtV0(5824)),
     );
-    expect(extractTfdt(seg)).toBe(4800);
-  });
-
-  it("returns null for muxed A/V segments with one moof per track", () => {
-    const seg = concat(fragment(1, tfdtV0(48000)), fragment(2, tfdtV0(90000)));
-    expect(extractTfdt(seg)).toBeNull();
+    expect(extractTfdt(seg, 1)).toBe(4800);
   });
 
   it("does not fall back to a later fragment when the first tfdt is unreadable", () => {
     // A later tfdt is the start of that fragment, not of the segment.
     const v2 = box("tfdt", u32(0x02000000), u32(4800));
     const seg = concat(fragment(1, v2), fragment(1, tfdtV0(5312)));
-    expect(extractTfdt(seg)).toBeNull();
+    expect(extractTfdt(seg, 1)).toBeNull();
   });
 
   it("never scans mdat payloads for stray tfdt byte patterns", () => {
-    const fakeTfdtBytes = box("tfdt", u32(0), u32(123456));
-    const seg = concat(box("moof", box("traf", tfdtV0(9000))), box("mdat", fakeTfdtBytes));
-    expect(extractTfdt(seg)).toBe(9000);
-    // mdat only — no moof/traf structure around the byte pattern
-    expect(extractTfdt(box("mdat", fakeTfdtBytes))).toBeNull();
+    const fake = traf(1, box("tfdt", u32(0), u32(123456)));
+    const seg = concat(box("moof", traf(1, tfdtV0(9000))), box("mdat", box("moof", fake)));
+    expect(extractTfdt(seg, 1)).toBe(9000);
+    // mdat only — no top-level moof around the byte pattern
+    expect(extractTfdt(box("mdat", box("moof", fake)), 1)).toBeNull();
   });
 
   it("returns null on truncated version-1 payloads instead of misreading 32 bits", () => {
     // version says 64-bit but only 4 payload bytes follow
     const truncated = box("tfdt", u32(0x01000000), u32(7));
-    expect(extractTfdt(box("moof", box("traf", truncated)))).toBeNull();
+    expect(extractTfdt(box("moof", traf(1, truncated)), 1)).toBeNull();
   });
 
   it("returns null on unknown tfdt versions", () => {
     const v2 = box("tfdt", u32(0x02000000), u32(9000));
-    expect(extractTfdt(box("moof", box("traf", v2)))).toBeNull();
+    expect(extractTfdt(box("moof", traf(1, v2)), 1)).toBeNull();
   });
 
   it("returns null when the 64-bit value exceeds Number.MAX_SAFE_INTEGER", () => {
-    const seg = box("moof", box("traf", tfdtV1(0xffffffff, 0xffffffff)));
-    expect(extractTfdt(seg)).toBeNull();
+    const seg = box("moof", traf(1, tfdtV1(0xffffffff, 0xffffffff)));
+    expect(extractTfdt(seg, 1)).toBeNull();
   });
 
   it("stops on malformed box sizes without throwing", () => {
     const bad = new Uint8Array([0, 0, 0, 2, 0x6d, 0x6f, 0x6f, 0x66]); // size 2 < 8
-    expect(extractTfdt(bad)).toBeNull();
-    expect(extractTfdt(new Uint8Array(0))).toBeNull();
+    expect(extractTfdt(bad, 1)).toBeNull();
+    expect(extractTfdt(new Uint8Array(0), 1)).toBeNull();
+  });
+
+  describe("muxed segment rebase after a seek", () => {
+    // Both demuxed tracks still carry mp4box's running clock (starting at 0),
+    // while the segment sits at 8 s: 90 kHz video, 48 kHz audio.
+    const run = async (seg: Uint8Array) => {
+      const t = new SegmentTranscoder();
+      const video = [{ trackId: 1, nalUnits: [], pts: 0, dts: 0, duration: 3600 }];
+      let audio = [{ data: new Uint8Array([1]), pts: 0, dts: 0, duration: 1024 }];
+      /* eslint-disable @typescript-eslint/no-explicit-any */
+      (t as any)._decoder = { feed() {}, takeSuppressedPictures: () => [], drain: () => [], flush: () => [] };
+      (t as any)._demuxer = {
+        parseSegment: () => video,
+        audioTrack: { trackId: 2 },
+        drainAudioSamples: () => audio.splice(0),
+      };
+      /* eslint-enable @typescript-eslint/no-explicit-any */
+      const samples = [...audio];
+      // The decoder outputs no picture: the call returns before muxing.
+      expect(await t.processMediaSegment(seg)).toBeNull();
+      return { video: video[0]!, audio: samples[0]!, pending: audio };
+    };
+
+    it("moves each track onto its own tfdt", async () => {
+      const { video, audio } = await run(
+        box("moof", traf(1, tfdtV0(720000)), traf(2, tfdtV0(384000))));
+      expect([video.pts, video.dts]).toEqual([720000, 720000]);
+      expect([audio.pts, audio.dts]).toEqual([384000, 384000]);
+    });
+
+    it("moves neither track when one tfdt cannot be read", async () => {
+      const v2 = box("tfdt", u32(0x02000000), u32(384000));
+      for (const seg of [
+        box("moof", traf(1, tfdtV0(720000)), traf(2, v2)),
+        box("moof", traf(1, v2), traf(2, tfdtV0(384000))),
+      ]) {
+        const { video, audio } = await run(seg);
+        expect(video.dts).toBe(0);
+        expect(audio.dts).toBe(0);
+      }
+    });
+
+    it("does not leave the audio of a segment without pictures to the next one", async () => {
+      const { pending } = await run(box("moof", traf(1, tfdtV0(0)), traf(2, tfdtV0(0))));
+      expect(pending).toHaveLength(0);
+    });
   });
 });
 
