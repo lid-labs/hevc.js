@@ -1,5 +1,18 @@
 # @hevcjs/mediabunny-plugin
 
+## 0.2.0
+
+### Minor Changes
+
+- [#432](https://github.com/lid-labs/hevc.js/pull/432) [`5d8e3db`](https://github.com/lid-labs/hevc.js/commit/5d8e3db03d81c95e61f93616695bae51f86a02bb) Thanks [@privaloops](https://github.com/privaloops)! - `registerHevcDecoder()` now works with no option and no file to serve: it decodes
+  in a Web Worker started from a script embedded in the package, WASM decoder
+  included. The package grows to 525 KB, 189 KB gzipped.
+  
+  Decoding used to run on the page's thread without `workerUrl`; `worker: false`
+  keeps that behaviour. `workerUrl` stays, for a Content Security Policy that
+  refuses `worker-src blob:`. `wasmUrl` and `wasmBinaryUrl` now need `workerUrl` or
+  `worker: false`, and are refused otherwise rather than ignored.
+
 ## 0.1.6
 
 ### Patch Changes
