@@ -1,6 +1,12 @@
-# hevc.js
+<h1>
+  <a href="https://www.hevcjs.dev/demo/dash.html"><img src="docs/assets/header.png" alt="hevc.js — 在没有原生支持的浏览器中播放 HEVC/H.265" width="100%"></a>
+</h1>
 
-[![Live demo](https://img.shields.io/badge/Live_demo-hevcjs.dev-brightgreen.svg)](https://www.hevcjs.dev/demo/dash.html)
+[![Star on GitHub](https://img.shields.io/github/stars/lid-labs/hevc.js?style=for-the-badge&logo=github&label=Star%20on%20GitHub&color=ffb800)](https://github.com/lid-labs/hevc.js)
+[![Live demo](https://img.shields.io/badge/Live_demo-try_it-d8127d?style=for-the-badge)](https://www.hevcjs.dev/demo/dash.html)
+
+**如果 hevc.js 帮你省去了重新编码,请[在 GitHub 上点个 Star](https://github.com/lid-labs/hevc.js)**,让更多开发者找到它。
+
 [![Docs](https://img.shields.io/badge/Docs-hevcjs.dev-blue.svg)](https://www.hevcjs.dev/)
 [![Build](https://github.com/lid-labs/hevc.js/actions/workflows/build.yml/badge.svg)](https://github.com/lid-labs/hevc.js/actions/workflows/build.yml)
 [![Tests](https://github.com/lid-labs/hevc.js/actions/workflows/test.yml/badge.svg)](https://github.com/lid-labs/hevc.js/actions/workflows/test.yml)

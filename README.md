@@ -1,6 +1,12 @@
-# hevc.js
+<h1>
+  <a href="https://www.hevcjs.dev/demo/dash.html"><img src="docs/assets/header.png" alt="hevc.js — play HEVC/H.265 in browsers without native support" width="100%"></a>
+</h1>
 
-[![Live demo](https://img.shields.io/badge/Live_demo-hevcjs.dev-brightgreen.svg)](https://www.hevcjs.dev/demo/dash.html)
+[![Star on GitHub](https://img.shields.io/github/stars/lid-labs/hevc.js?style=for-the-badge&logo=github&label=Star%20on%20GitHub&color=ffb800)](https://github.com/lid-labs/hevc.js)
+[![Live demo](https://img.shields.io/badge/Live_demo-try_it-d8127d?style=for-the-badge)](https://www.hevcjs.dev/demo/dash.html)
+
+**If hevc.js saves you a re-encode, [star it on GitHub](https://github.com/lid-labs/hevc.js)** — it helps other developers find it.
+
 [![Docs](https://img.shields.io/badge/Docs-hevcjs.dev-blue.svg)](https://www.hevcjs.dev/)
 [![Build](https://github.com/lid-labs/hevc.js/actions/workflows/build.yml/badge.svg)](https://github.com/lid-labs/hevc.js/actions/workflows/build.yml)
 [![Tests](https://github.com/lid-labs/hevc.js/actions/workflows/test.yml/badge.svg)](https://github.com/lid-labs/hevc.js/actions/workflows/test.yml)
