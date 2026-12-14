@@ -36,11 +36,9 @@ async function decodePreset(page: Page, label: string, { fast = true } = {}): Pr
 }
 
 const PRESETS = [
-  // Two packets share a timestamp at each 2s segment boundary of this DASH
-  // rendition (ffprobe shows the same), so timestamps only never decrease.
-  { label: 'BBB 720p (10s)', frames: 250, size: '1280x720', formats: ['I420'] },
+  { label: 'Big Buck Bunny 720p (10s)', frames: 240, size: '1280x720', formats: ['I420'] },
   // I420P10 where VideoFrame accepts it (Chromium), scaled to 8 bits elsewhere (Firefox)
-  { label: 'Main 10 QCIF (10 frames)', frames: 10, size: '176x144', formats: ['I420P10', 'I420'] },
+  { label: 'Big Buck Bunny 720p, Main 10 (3s)', frames: 72, size: '1280x720', formats: ['I420P10', 'I420'] },
 ];
 
 const THREADS = [
@@ -99,7 +97,7 @@ test.describe('Mediabunny plugin', () => {
         requestAnimationFrame(tick);
       });
 
-      const result = await decodePreset(page, 'BBB 720p (10s)');
+      const result = await decodePreset(page, 'Big Buck Bunny 720p (10s)');
       const maxGapMs = await page.evaluate(async () => {
         // A frozen page runs no animation frame, so its gap only shows at the
         // first frame after it: let two run before stopping.
@@ -110,7 +108,7 @@ test.describe('Mediabunny plugin', () => {
       });
 
       expect(result.error).toBeUndefined();
-      expect(result.frames).toBe(250);
+      expect(result.frames).toBe(240);
       expect(maxGapMs).toBeLessThan(500);
     });
   }
@@ -119,14 +117,14 @@ test.describe('Mediabunny plugin', () => {
     await openDemo(page, { force: true });
 
     const start = Date.now();
-    const result = await decodePreset(page, 'Main 10 QCIF (10 frames)', { fast: false });
+    const result = await decodePreset(page, 'Big Buck Bunny 720p, Main 10 (3s)', { fast: false });
     const wallMs = Date.now() - start;
 
     expect(result.error).toBeUndefined();
-    expect(result.frames).toBe(10);
-    // The last frame is due (last - first) timestamp after the first one; decoding flat out takes ~20 ms
-    const spanMs = (result.timestamps[9]! - result.timestamps[0]!) * 1000;
-    expect(spanMs).toBeGreaterThan(300);
+    expect(result.frames).toBe(72);
+    // The last frame is due (last - first) timestamp after the first one; decoding flat out takes well under that
+    const spanMs = (result.timestamps[71]! - result.timestamps[0]!) * 1000;
+    expect(spanMs).toBeGreaterThan(2500);
     expect(wallMs).toBeGreaterThanOrEqual(spanMs);
   });
 });

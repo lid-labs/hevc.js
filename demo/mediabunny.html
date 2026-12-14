@@ -32,8 +32,8 @@
     <input type="file" id="file-input" class="demo-input" accept="video/*,.mp4,.mov,.mkv,.ts">
   </div>
   <div class="demo-presets">
-    <button class="demo-btn" onclick="decodePreset('bbb720')">BBB 720p (10s)</button>
-    <button class="demo-btn" onclick="decodePreset('qcif10bit')">Main 10 QCIF (10 frames)</button>
+    <button class="demo-btn" onclick="decodePreset('bbb720')">Big Buck Bunny 720p (10s)</button>
+    <button class="demo-btn" onclick="decodePreset('bbb720main10')">Big Buck Bunny 720p, Main 10 (3s)</button>
   </div>
 
   <div class="demo-toggle">
@@ -49,7 +49,7 @@
     <label for="fast-decode" class="demo-toggle-label">Decode as fast as possible (frames are shown at their timestamps otherwise)</label>
   </div>
 
-  <canvas id="frame" class="demo-video" width="1280" height="720"></canvas>
+  <canvas id="frame" class="demo-video" width="1280" height="720" style="object-fit: contain"></canvas>
   <div id="status" class="demo-status">Loading...</div>
   <div id="stats" class="demo-status" style="font-family:monospace;font-size:13px;">
     <span id="stat-decoder">decoder: —</span> ·
@@ -77,6 +77,7 @@
 
 <footer class="demo-footer">
   <a href="https://hevcjs.dev">hevc.js</a> &middot; <a href="https://github.com/lid-labs/hevc.js">GitHub</a> &middot; MIT License
+  &middot; <a href="https://peach.blender.org">Big Buck Bunny</a> &copy; Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>
 </footer>
 
 <!-- WASM decoder -->
@@ -156,10 +157,11 @@ const ready = HevcMediabunny.registerHevcDecoder({
   .catch((e) => { setStatus('Error: ' + e.message); console.error(e); });
 
 const PRESETS = {
-  // A DASH rendition, its init and media segments joined: one fragmented MP4
-  bbb720: ['init_0.mp4', 'seg_0_001.m4s', 'seg_0_002.m4s', 'seg_0_003.m4s', 'seg_0_004.m4s', 'seg_0_005.m4s']
-    .map(name => 'streams/dash_720p/' + name),
-  qcif10bit: ['streams/mp4/qcif_10bit.mp4'],
+  // The first 10s of a DASH rendition, its init and media segments joined: one fragmented MP4
+  bbb720: ['bbb_720p_dashinit.mp4', ...[1, 2, 3, 4, 5].map(n => `bbb_720p_dash${n}.m4s`)]
+    .map(name => 'streams/dash_abr/' + name),
+  // 15s to 18s of the 1080p rendition, scaled to 720p and encoded with x265 in Main 10
+  bbb720main10: ['streams/mp4/bbb_720p_10bit.mp4'],
 };
 
 async function decodePreset(name) {
