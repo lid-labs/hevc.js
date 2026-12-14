@@ -13,45 +13,8 @@ body {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  padding-top: 3.25rem;
   -webkit-font-smoothing: antialiased;
 }
-
-/* ---------- Navbar (matches site/ prod nav) ---------- */
-.demo-nav {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 50;
-  display: flex;
-  align-items: center;
-  gap: 1.5rem;
-  padding: 0.75rem 1.5rem;
-  background: rgba(10, 10, 11, 0.8);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-}
-.demo-nav-brand {
-  font-weight: 700;
-  font-size: 0.875rem;
-  letter-spacing: -0.025em;
-  color: #fff;
-  text-decoration: none;
-}
-.demo-nav-brand span { color: #6366f1; }
-.demo-nav-links {
-  display: flex;
-  gap: 1rem;
-}
-.demo-nav-links a {
-  color: rgba(161, 161, 170, 0.6);
-  text-decoration: none;
-  font-size: 0.75rem;
-  transition: color 0.15s;
-}
-.demo-nav-links a:hover { color: #fff; }
-.demo-nav-links a.active { color: #818cf8; }
 
 /* ---------- Layout ---------- */
 .demo-main {
@@ -291,8 +254,6 @@ body {
 
 /* ---------- Responsive ---------- */
 @media (max-width: 640px) {
-  .demo-nav { gap: 0.75rem; padding: 0.5rem 1rem; }
-  .demo-nav-links { gap: 0.75rem; }
   .demo-main { padding: 1.25rem 1rem; }
   .demo-title { font-size: 1.25rem; }
 }
