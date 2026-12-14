@@ -3,8 +3,9 @@
 # is missing. Input: the `published-packages` output of changesets/action, i.e.
 # a JSON array of {"name": "...", "version": "..."}, in $PUBLISHED.
 # The registry is queried directly with curl: `npm view` caches locally, and
-# a new version takes ~70s to be served after `npm publish` (measured, #402;
-# 2.5 min across the five packages on 2026-11-16).
+# a new version usually takes a few minutes to be served after `npm publish`
+# (~70s, #402; 2.5 min across the five packages on 2026-11-16), but one took
+# ~12 min on 2026-12-14, so the window is 15 min per missing package.
 set -u
 
 # The caller only runs this when changesets reported a publication, so an empty
@@ -15,7 +16,7 @@ if [ -z "${PUBLISHED:-}" ]; then
   echo "::error::PUBLISHED is empty. Packages were published but the list did not reach this step — check the output name in release.yml against the pinned changesets/action (v2: published-packages)."
   exit 1
 fi
-ATTEMPTS="${ATTEMPTS:-12}"   # 12 x 15s = 3 min
+ATTEMPTS="${ATTEMPTS:-60}"   # 60 x 15s = 15 min
 DELAY="${DELAY:-15}"
 REGISTRY="${REGISTRY:-https://registry.npmjs.org}"
 
