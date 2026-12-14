@@ -1,5 +1,11 @@
 # @hevcjs/core
 
+## 1.9.3
+
+### Patch Changes
+
+- [#429](https://github.com/lid-labs/hevc.js/pull/429) [`b2c60a0`](https://github.com/lid-labs/hevc.js/commit/b2c60a0ef1785be81c71affc32dd292a4059276c) Thanks [@privaloops](https://github.com/privaloops)! - Fix playback stalling after a seek in muxed audio+video HEVC renditions: each track of a muxed segment is now placed from its own `tfdt`.
+
 ## 1.9.2
 
 ### Patch Changes
