@@ -5,9 +5,9 @@ import type { PictureOrder } from "./output-timestamps.js";
 export type ToWorker =
   | {
       type: "init";
-      /** Emscripten glue, loaded with importScripts() */
-      wasmUrl: string;
-      wasmBinaryUrl: string;
+      /** Emscripten glue, loaded with importScripts(); null when the worker's script embeds it */
+      wasmUrl: string | null;
+      wasmBinaryUrl: string | null;
       /** Byte length of the NAL size prefix of the packets, or 0 for Annex B */
       nalLengthSize: number;
       /** VPS/SPS/PPS of the decoder config, as Annex B */

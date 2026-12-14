@@ -44,7 +44,8 @@ export class DecodeWorkerClient {
         if (event.data.type === "ready") resolve(new DecodeWorkerClient(worker, onOutput, onError));
         else if (event.data.type === "error") failed(new Error(event.data.message));
       };
-      worker.onerror = (event: ErrorEvent) => failed(new Error(`HEVC decode worker: ${event.message}`));
+      // A script the browser refused to start comes with no message at all
+      worker.onerror = (event: ErrorEvent) => failed(new Error(`HEVC decode worker: ${event.message || "failed to start"}`));
       worker.postMessage({ type: "init", ...init } satisfies ToWorker);
     });
   }
@@ -114,7 +115,11 @@ export async function createWorker(workerUrl: string): Promise<Worker> {
   const response = await fetch(workerUrl);
   // An error page would otherwise start as the worker's script
   if (!response.ok) throw new Error(`HEVC decode worker: ${workerUrl}: HTTP ${response.status}`);
-  const blobUrl = URL.createObjectURL(new Blob([await response.text()], { type: "application/javascript" }));
+  return createWorkerFromScript(await response.text());
+}
+
+export function createWorkerFromScript(script: string): Worker {
+  const blobUrl = URL.createObjectURL(new Blob([script], { type: "application/javascript" }));
   const worker = new Worker(blobUrl);
   // Its first message comes once the script has loaded: the URL can go then
   worker.addEventListener("message", () => URL.revokeObjectURL(blobUrl), { once: true });

@@ -1,6 +1,7 @@
 /**
  * The decode worker: runs the WASM decoder off the page's thread. Bundled on
- * its own as dist/decode-worker.js, which the app serves and passes to
+ * its own as dist/decode-worker.js, which the plugin embeds along with the
+ * decoder, and which an app can serve itself with
  * `registerHevcDecoder({ workerUrl })`.
  */
 import { HEVCDecoder } from "@hevcjs/core/decoder";
@@ -21,8 +22,8 @@ export function createDecodeWorkerHandler(post: Post): (message: ToWorker) => Pr
     switch (message.type) {
       case "init": {
         // Defines the global factory HEVCDecoder.create() picks up
-        if (typeof importScripts === "function") importScripts(message.wasmUrl);
-        decoder = await HEVCDecoder.create({ wasmBinaryUrl: message.wasmBinaryUrl });
+        if (message.wasmUrl !== null && typeof importScripts === "function") importScripts(message.wasmUrl);
+        decoder = await HEVCDecoder.create({ wasmBinaryUrl: message.wasmBinaryUrl ?? undefined });
         nalLengthSize = message.nalLengthSize;
         i420p10 = message.i420p10;
         if (message.parameterSets) decoder.feed(message.parameterSets);
