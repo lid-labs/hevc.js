@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mediabunny HEVC Decoder — H.265 via WebAssembly | hevc.js</title>
+  <meta name="description" content="HEVC/H.265 custom video decoder for Mediabunny where WebCodecs cannot decode it. No transcoding, nothing to serve. npm install @hevcjs/mediabunny-plugin.">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#0a0a0b">
+  <link rel="canonical" href="https://www.hevcjs.dev/docs/mediabunny-plugin.html">
+
+  <!-- Open Graph -->
+  <meta property="og:title" content="Mediabunny HEVC Decoder — H.265 via WebAssembly">
+  <meta property="og:description" content="HEVC/H.265 custom video decoder for Mediabunny where WebCodecs cannot decode it. No transcoding, nothing to serve. npm install @hevcjs/mediabunny-plugin.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://www.hevcjs.dev/docs/mediabunny-plugin.html">
+  <meta property="og:site_name" content="hevc.js">
+  <meta property="og:image" content="https://www.hevcjs.dev/og-image.png">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Mediabunny HEVC Decoder — H.265 via WebAssembly">
+  <meta name="twitter:description" content="HEVC/H.265 custom video decoder for Mediabunny where WebCodecs cannot decode it. No transcoding, nothing to serve. npm install @hevcjs/mediabunny-plugin.">
+  <meta name="twitter:image" content="https://www.hevcjs.dev/og-image.png">
+
+  <!-- Favicon -->
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>▶</text></svg>">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>▶</text></svg>">
+  <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>▶</text></svg>">
+
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "@hevcjs/mediabunny-plugin",
+  "description": "HEVC/H.265 custom video decoder for Mediabunny where WebCodecs cannot decode it. No transcoding, nothing to serve. npm install @hevcjs/mediabunny-plugin.",
+  "codeRepository": "https://github.com/lid-labs/hevc.js",
+  "programmingLanguage": "TypeScript",
+  "runtimePlatform": "Web Browser",
+  "license": "https://opensource.org/licenses/MIT",
+  "url": "https://www.hevcjs.dev/docs/mediabunny-plugin.html"
+}
+  </script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Does it transcode to H.264?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. The plugin decodes HEVC and hands Mediabunny the raw frames. Nothing is re-encoded, so it does not need a WebCodecs H.264 encoder."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What happens when the browser decodes HEVC itself?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "The plugin stays out of the way: it only claims the profiles WebCodecs reports as unsupported. Pass force: true to decode with hevc.js everywhere, for testing."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Do I need to copy the WASM files to my server?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. The worker and the decoder are embedded in the package. You only serve them yourself, through workerUrl, when your Content Security Policy refuses blob: workers."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which HEVC profiles are decoded?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Main and Main 10, 4:2:0. Other HEVC tracks are left to WebCodecs."
+      }
+    }
+  ]
+}
+  </script>
+
+  <!-- Tailwind CSS v3.4 — purged, inlined -->
+  <style>/*! tailwindcss v3.4.19 | MIT License | https://tailwindcss.com*/*,:after,:before{box-sizing:border-box;border:0 solid #e5e7eb;--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000}:after,:before{--tw-content:""}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;tab-size:4;font-family:Inter,system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}code,kbd,pre,samp{font-family:JetBrains Mono,Fira Code,monospace;font-size:1em}button,input,optgroup,select,textarea{font-family:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}menu,ol,ul{list-style:none;margin:0;padding:0}canvas,img,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border-width:0}.mx-auto{margin-left:auto;margin-right:auto}.mb-1{margin-bottom:.25rem}.mb-12{margin-bottom:3rem}.mb-2{margin-bottom:.5rem}.mb-4{margin-bottom:1rem}.mb-6{margin-bottom:1.5rem}.mb-8{margin-bottom:2rem}.ml-2{margin-left:.5rem}.mt-1{margin-top:.25rem}.mt-4{margin-top:1rem}.mt-6{margin-top:1.5rem}.mt-8{margin-top:2rem}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.h-10{height:2.5rem}.h-2{height:.5rem}.h-3{height:.75rem}.h-5{height:1.25rem}.min-h-screen{min-height:100vh}.w-10{width:2.5rem}.w-2{width:.5rem}.w-3{width:.75rem}.w-5{width:1.25rem}.max-w-2xl{max-width:42rem}.max-w-3xl{max-width:48rem}.max-w-4xl{max-width:56rem}.max-w-5xl{max-width:64rem}.max-w-full{max-width:100%}@keyframes pulse{50%{opacity:.5}}.animate-pulse{animation:pulse 2s cubic-bezier(.4,0,.6,1) infinite}.cursor-pointer{cursor:pointer}.grid-cols-1{grid-template-columns:repeat(1,minmax(0,1fr))}.grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-center{align-items:center}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-2{gap:.5rem}.gap-3{gap:.75rem}.gap-4{gap:1rem}.gap-6{gap:1.5rem}.space-y-4>:not([hidden])~:not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem*(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem*var(--tw-space-y-reverse))}.overflow-x-auto{overflow-x:auto}.scroll-smooth{scroll-behavior:smooth}.rounded{border-radius:.25rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:.5rem}.rounded-xl{border-radius:.75rem}.border{border-width:1px}.border-2{border-width:2px}.border-t{border-top-width:1px}.border-dashed{border-style:dashed}.border-accent{border-color:#6366f1}.border-accent\/20{border-color:rgba(99,102,241,.2)}.border-accent\/25{border-color:rgba(99,102,241,.25)}.border-accent\/30{border-color:rgba(99,102,241,.3)}.border-ash{border-color:#27272a}.bg-accent\/10{background-color:rgba(99,102,241,.1)}.bg-accent\/15{background-color:rgba(99,102,241,.15)}.bg-ash{background-color:#27272a}.bg-ash\/50{background-color:rgba(39,39,42,.5)}.bg-black{background-color:#000}.bg-green-500\/60{background-color:rgba(34,197,94,.6)}.bg-ink{background-color:#0a0a0b}.bg-red-500\/60{background-color:rgba(239,68,68,.6)}.bg-smoke{background-color:#18181b}.bg-white{background-color:#fff}.bg-yellow-500\/60{background-color:rgba(234,179,8,.6)}.p-12{padding:3rem}.p-6{padding:1.5rem}.p-8{padding:2rem}.px-3{padding-left:.75rem;padding-right:.75rem}.px-4{padding-left:1rem;padding-right:1rem}.px-6{padding-left:1.5rem;padding-right:1.5rem}.py-1{padding-top:.25rem;padding-bottom:.25rem}.py-1\.5{padding-top:.375rem;padding-bottom:.375rem}.py-12{padding-top:3rem;padding-bottom:3rem}.py-2{padding-top:.5rem;padding-bottom:.5rem}.py-20{padding-top:5rem;padding-bottom:5rem}.py-3{padding-top:.75rem;padding-bottom:.75rem}.text-center{text-align:center}.font-mono{font-family:JetBrains Mono,Fira Code,monospace}.font-sans{font-family:Inter,system-ui,-apple-system,sans-serif}.text-2xl{font-size:1.5rem;line-height:2rem}.text-3xl{font-size:1.875rem;line-height:2.25rem}.text-4xl{font-size:2.25rem;line-height:2.5rem}.text-5xl{font-size:3rem;line-height:1}.text-6xl{font-size:3.75rem;line-height:1}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:.75rem;line-height:1rem}.font-bold{font-weight:700}.font-extrabold{font-weight:800}.font-medium{font-weight:500}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.leading-\[1\.1\]{line-height:1.1}.leading-relaxed{line-height:1.625}.tracking-tight{letter-spacing:-.025em}.tracking-wider{letter-spacing:.05em}.text-accent{color:#6366f1}.text-accent-light{color:#818cf8}.text-bone{color:#e4e4e7}.text-green-400{color:#4ade80}.text-ink{color:#0a0a0b}.text-red-400{color:#f87171}.text-silver{color:#a1a1aa}.text-silver\/40{color:rgba(161,161,170,.4)}.text-silver\/50{color:rgba(161,161,170,.5)}.text-silver\/60{color:rgba(161,161,170,.6)}.text-silver\/70{color:rgba(161,161,170,.7)}.text-white{color:#fff}.underline{text-decoration-line:underline}.opacity-50{opacity:.5}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(.4,0,.2,1);transition-duration:.15s}.transition-colors{transition-property:color,background-color,border-color,text-decoration-color,fill,stroke;transition-timing-function:cubic-bezier(.4,0,.2,1);transition-duration:.15s}.hover\:border-accent\/50:hover{border-color:rgba(99,102,241,.5)}.hover\:bg-accent\/25:hover{background-color:rgba(99,102,241,.25)}.hover\:bg-bone:hover{background-color:#e4e4e7}.hover\:text-accent-light:hover{color:#818cf8}.hover\:text-white:hover{color:#fff}@media (min-width:768px){.md\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.md\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.md\:flex-row{flex-direction:row}.md\:gap-6{gap:1.5rem}.md\:text-2xl{font-size:1.5rem;line-height:2rem}.md\:text-4xl{font-size:2.25rem;line-height:2.5rem}.md\:text-5xl{font-size:3rem;line-height:1}.md\:text-7xl{font-size:4.5rem;line-height:1}}</style>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,800&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    body { -webkit-font-smoothing: antialiased; }
+    .gradient-text {
+      background: linear-gradient(135deg, #6366f1 0%, #818cf8 50%, #a78bfa 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .stat-card {
+      background: linear-gradient(145deg, rgba(99,102,241,0.08) 0%, rgba(39,39,42,0.5) 100%);
+      border: 1px solid rgba(99,102,241,0.15);
+    }
+    .stat-card:hover {
+      border-color: rgba(99,102,241,0.35);
+      transform: translateY(-2px);
+      transition: all 0.2s ease;
+    }
+    .pipeline-step {
+      position: relative;
+    }
+    .pipeline-step::after {
+      content: '\2192';
+      position: absolute;
+      right: -1.5rem;
+      top: 50%;
+      transform: translateY(-50%);
+      color: #6366f1;
+      font-size: 1.25rem;
+    }
+    .pipeline-step:last-child::after { content: ''; }
+    .code-block {
+      background: rgba(10,10,11,0.8);
+      border: 1px solid rgba(99,102,241,0.15);
+    }
+    @media (max-width: 768px) {
+      .pipeline-step::after {
+        content: '\2193';
+        right: 50%;
+        top: auto;
+        bottom: -1.5rem;
+        transform: translateX(50%);
+      }
+    }
+    a:focus-visible, button:focus-visible {
+      outline: 2px solid #6366f1;
+      outline-offset: 2px;
+    }
+    /* FAQ details styling */
+    details {
+      border: 1px solid #27272a;
+      border-radius: 0.5rem;
+      background: #18181b;
+      transition: all 0.2s ease;
+    }
+    details[open] {
+      border-color: rgba(99,102,241,0.3);
+    }
+    details summary {
+      cursor: pointer;
+      padding: 1rem 1.5rem;
+      font-weight: 600;
+      color: #e4e4e7;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    details summary::-webkit-details-marker { display: none; }
+    details summary::after {
+      content: '+';
+      color: #6366f1;
+      font-size: 1.25rem;
+      font-weight: 700;
+      transition: transform 0.2s ease;
+    }
+    details[open] summary::after {
+      transform: rotate(45deg);
+    }
+    details .faq-answer {
+      padding: 0 1.5rem 1rem;
+      color: #a1a1aa;
+      line-height: 1.625;
+    }
+    /* Table styling */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    th {
+      text-align: left;
+      padding: 0.75rem 1rem;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #a1a1aa;
+      border-bottom: 1px solid #27272a;
+    }
+    td {
+      padding: 0.75rem 1rem;
+      font-size: 0.875rem;
+      color: #e4e4e7;
+      border-bottom: 1px solid rgba(39,39,42,0.5);
+    }
+    tr:last-child td { border-bottom: none; }
+    /* API param list */
+    .param-name { color: #818cf8; }
+    .param-type { color: #a1a1aa; font-style: italic; }
+    .param-default { color: rgba(161,161,170,0.6); }
+  </style>
+  <link rel="stylesheet" href="../nav.css">
+</head>
+<body class="bg-ink text-bone font-sans">
+
+  <!-- Nav -->
+  <nav class="site-nav">
+    <a href="../" class="site-nav-brand">hevc.js</a>
+    <div class="site-nav-links">
+      <a href="../../demo/dash.html">dash.js</a>
+      <a href="../../demo/shaka.html">Shaka</a>
+      <a href="../../demo/hls.html">hls.js</a>
+      <a href="../../demo/">Core decoder</a>
+      <a href="mediabunny-plugin.html" class="active" aria-current="page">Docs</a>
+    </div>
+    <a class="site-star" href="https://github.com/lid-labs/hevc.js" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.9L12 17.8 5.8 21.1 7 14.2 2 9.3l6.9-1z"/></svg>Star</a>
+  </nav>
+
+  <nav class="doc-tabs" aria-label="Documentation">
+    <a href="dashjs-plugin.html">dash.js</a>
+    <a href="hlsjs-plugin.html">hls.js</a>
+    <a href="shaka-plugin.html">Shaka</a>
+    <a href="mediabunny-plugin.html" aria-current="page">Mediabunny</a>
+    <a href="comparison.html">Comparison</a>
+  </nav>
+
+  <!-- Hero -->
+  <header class="px-6 py-20 mt-12" aria-label="Introduction">
+    <div class="max-w-3xl mx-auto text-center">
+      <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-accent/10 border border-accent/20 text-accent-light text-sm font-medium mb-8">
+        <span class="w-2 h-2 rounded-full bg-accent animate-pulse" aria-hidden="true"></span>
+        @hevcjs/mediabunny-plugin
+      </div>
+
+      <h1 class="text-4xl md:text-5xl font-extrabold tracking-tight leading-[1.1] mb-6">
+        <span class="text-white">HEVC Decoder for </span><span class="gradient-text">Mediabunny</span>
+      </h1>
+
+      <p class="text-xl md:text-2xl text-silver max-w-2xl mx-auto mb-4 leading-relaxed">
+        Read HEVC files where WebCodecs cannot decode them. <span class="text-white font-semibold">One call to register.</span>
+      </p>
+
+      <p class="text-lg text-silver/70 mb-12">
+        Decodes in WebAssembly and hands Mediabunny the raw frames. No transcoding.
+        <br>When the browser decodes HEVC itself, the plugin stays out of the way.
+      </p>
+
+      <div class="flex flex-wrap gap-4 justify-center">
+        <a href="https://www.npmjs.com/package/@hevcjs/mediabunny-plugin" target="_blank" rel="noopener noreferrer"
+           class="inline-flex items-center gap-2 px-6 py-3 bg-white text-ink font-semibold rounded-lg hover:bg-bone transition-colors">
+          npm install
+        </a>
+        <a href="../../demo/mediabunny.html"
+           class="inline-flex items-center gap-2 px-6 py-3 bg-accent/15 text-accent-light font-semibold rounded-lg border border-accent/25 hover:bg-accent/25 transition-colors">
+          Live demo
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="px-6 py-20" aria-label="Quick start">
+      <div class="max-w-3xl mx-auto">
+        <h2 class="text-3xl md:text-4xl font-bold text-white text-center mb-4">Quick start</h2>
+        <p class="text-silver text-center max-w-2xl mx-auto mb-12">
+          Install the package and register the decoder. There is nothing to copy or serve.
+        </p>
+
+        <div class="code-block rounded-xl p-6 mb-6">
+          <div class="flex items-center gap-2 mb-4" aria-hidden="true">
+            <div class="w-3 h-3 rounded-full bg-red-500/60"></div>
+            <div class="w-3 h-3 rounded-full bg-yellow-500/60"></div>
+            <div class="w-3 h-3 rounded-full bg-green-500/60"></div>
+            <span class="text-xs text-silver/50 ml-2 font-mono">terminal</span>
+          </div>
+          <pre class="text-sm font-mono leading-relaxed overflow-x-auto"><code><span class="text-silver/50">$</span> <span class="text-accent">npm install</span> @hevcjs/mediabunny-plugin mediabunny</code></pre>
+        </div>
+        <div class="code-block rounded-xl p-6 mb-6">
+          <div class="flex items-center gap-2 mb-4" aria-hidden="true">
+            <div class="w-3 h-3 rounded-full bg-red-500/60"></div>
+            <div class="w-3 h-3 rounded-full bg-yellow-500/60"></div>
+            <div class="w-3 h-3 rounded-full bg-green-500/60"></div>
+            <span class="text-xs text-silver/50 ml-2 font-mono">app.js</span>
+          </div>
+          <pre class="text-sm font-mono leading-relaxed overflow-x-auto"><code><span class="text-accent">import</span> { Input, ALL_FORMATS, BlobSource, VideoSampleSink } <span class="text-accent">from</span> <span class="text-green-400">'mediabunny'</span>;
+<span class="text-accent">import</span> { registerHevcDecoder } <span class="text-accent">from</span> <span class="text-green-400">'@hevcjs/mediabunny-plugin'</span>;
+
+<span class="text-silver/50">// Register before any decoding task</span>
+<span class="text-accent">await</span> registerHevcDecoder();
+
+<span class="text-accent">const</span> input = <span class="text-accent">new</span> Input({ source: <span class="text-accent">new</span> BlobSource(file), formats: ALL_FORMATS });
+<span class="text-accent">const</span> track = <span class="text-accent">await</span> input.getPrimaryVideoTrack();
+<span class="text-accent">await</span> track.canDecode(); <span class="text-silver/50">// true for HEVC Main / Main 10, native or not</span>
+
+<span class="text-accent">for await</span> (<span class="text-accent">const</span> sample <span class="text-accent">of</span> <span class="text-accent">new</span> VideoSampleSink(track).samples()) {
+  <span class="text-silver/50">// ...</span>
+  sample.close();
+}</code></pre>
+        </div>
+        <div class="px-4 py-3 rounded-lg bg-smoke border border-ash text-sm text-silver">
+          <span class="text-white font-medium">Embedded worker:</span> each track being decoded gets its own Web Worker, started from a script embedded in the package along with the WebAssembly decoder.
+        </div>
+      </div>
+    </section>
+
+    <section class="px-6 py-20" aria-label="How it works">
+      <div class="max-w-3xl mx-auto">
+        <h2 class="text-3xl md:text-4xl font-bold text-white text-center mb-4">How it works</h2>
+        <p class="text-silver text-center max-w-2xl mx-auto mb-12">
+          A <a href="https://mediabunny.dev/guide/supported-formats-and-codecs#custom-coders" class="text-accent hover:text-accent-light" rel="noopener noreferrer" target="_blank">custom video decoder</a> registered with Mediabunny. No MSE, no player, no re-encode.
+        </p>
+
+        <div class="space-y-4">
+          <div class="flex gap-4 items-start px-4 py-3 rounded-lg bg-smoke">
+            <span class="text-accent font-mono text-sm font-bold mt-0.5">1</span>
+            <div>
+              <span class="text-white text-sm font-medium">Asks WebCodecs once</span>
+              <span class="text-silver text-sm"> &mdash; which HEVC profiles it decodes, and leaves those to it</span>
+            </div>
+          </div>
+          <div class="flex gap-4 items-start px-4 py-3 rounded-lg bg-smoke">
+            <span class="text-accent font-mono text-sm font-bold mt-0.5">2</span>
+            <div>
+              <span class="text-white text-sm font-medium">Registers a decoder</span>
+              <span class="text-silver text-sm"> &mdash; Mediabunny prefers it over WebCodecs for the remaining profiles</span>
+            </div>
+          </div>
+          <div class="flex gap-4 items-start px-4 py-3 rounded-lg bg-smoke">
+            <span class="text-accent font-mono text-sm font-bold mt-0.5">3</span>
+            <div>
+              <span class="text-white text-sm font-medium">Decodes in a Web Worker</span>
+              <span class="text-silver text-sm"> &mdash; one per track being decoded</span>
+            </div>
+          </div>
+          <div class="flex gap-4 items-start px-4 py-3 rounded-lg bg-smoke">
+            <span class="text-accent font-mono text-sm font-bold mt-0.5">4</span>
+            <div>
+              <span class="text-white text-sm font-medium">Returns frames</span>
+              <span class="text-silver text-sm"> &mdash; Mediabunny reads, converts and extracts frames from HEVC tracks as it does for any other codec</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="px-6 py-20" aria-label="What it decodes">
+      <div class="max-w-3xl mx-auto">
+        <h2 class="text-3xl md:text-4xl font-bold text-white text-center mb-4">What it decodes</h2>
+        <p class="text-silver text-center max-w-2xl mx-auto mb-12">
+          For browsers and machines with no HEVC decoder: Chrome on Linux, Firefox on Windows with no system decoder, machines without a hardware HEVC decoder.
+        </p>
+
+        <div class="code-block rounded-xl p-6">
+          <h3 class="text-xl font-bold text-white mb-4">Scope</h3>
+          <div class="space-y-4">
+            <div class="flex gap-4 items-start px-4 py-3 rounded-lg bg-ash/50">
+              <span class="text-green-400 mt-0.5" aria-hidden="true">&#10003;</span>
+              <p class="text-silver text-sm"><span class="text-white font-medium">Profiles:</span> Main and Main 10, 4:2:0. Other HEVC tracks are left to WebCodecs.</p>
+            </div>
+            <div class="flex gap-4 items-start px-4 py-3 rounded-lg bg-ash/50">
+              <span class="text-green-400 mt-0.5" aria-hidden="true">&#10003;</span>
+              <p class="text-silver text-sm"><span class="text-white font-medium">Output:</span> <code class="font-mono text-accent-light">I420</code> frames, <code class="font-mono text-accent-light">I420P10</code> for 10-bit streams where <code class="font-mono text-accent-light">VideoFrame</code> accepts it; elsewhere 10-bit frames are scaled down to 8 bits.</p>
+            </div>
+            <div class="flex gap-4 items-start px-4 py-3 rounded-lg bg-ash/50">
+              <span class="text-green-400 mt-0.5" aria-hidden="true">&#10003;</span>
+              <p class="text-silver text-sm"><span class="text-white font-medium">Colour:</span> each frame carries the track&rsquo;s colour space, read from the container&rsquo;s <code class="font-mono">colr</code> box and the SPS. BT.709, limited range, when neither gives it.</p>
+            </div>
+            <div class="flex gap-4 items-start px-4 py-3 rounded-lg bg-ash/50">
+              <span class="text-green-400 mt-0.5" aria-hidden="true">&#10003;</span>
+              <p class="text-silver text-sm"><span class="text-white font-medium">Packets:</span> MP4/MOV-style (<code class="font-mono text-accent-light">hvcC</code> description, length-prefixed NAL units) and Annex B.</p>
+            </div>
+            <div class="flex gap-4 items-start px-4 py-3 rounded-lg bg-ash/50">
+              <span class="text-green-400 mt-0.5" aria-hidden="true">&#10003;</span>
+              <p class="text-silver text-sm"><span class="text-white font-medium">Limitation:</span> the native probe tests one level per profile (level 3.1). A browser that decodes HEVC at that level but not at a higher one is not detected; <code class="font-mono text-accent-light">force: true</code> covers that case.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="px-6 py-20" aria-label="API reference">
+      <div class="max-w-3xl mx-auto">
+        <h2 class="text-3xl md:text-4xl font-bold text-white text-center mb-4">API reference</h2>
+        <p class="text-silver text-center max-w-2xl mx-auto mb-12">
+          One function.
+        </p>
+
+        <div class="code-block rounded-xl p-6">
+          <h3 class="text-xl font-bold text-white mb-4" style="overflow-wrap: anywhere"><code class="font-mono">registerHevcDecoder(options?)</code></h3>
+          <p class="text-silver text-sm mb-6">
+            Returns a <code class="font-mono text-accent-light">Promise</code> that resolves once the decoder is registered. Await it before any decoding task. The options of the first call stay in effect: later calls return the same registration.
+          </p>
+          <h4 class="text-sm font-semibold text-white uppercase tracking-wider mb-4">Options</h4>
+          <div class="space-y-4">
+            <div class="flex gap-4 items-start px-4 py-3 rounded-lg bg-ash/50">
+              <div>
+                <code class="param-name font-mono text-sm">force</code>
+                <span class="param-type text-xs ml-2">boolean</span>
+                <span class="param-default text-xs ml-2">default: false</span>
+              </div>
+              <p class="text-silver text-sm">Claim every supported profile, even those WebCodecs decodes natively.</p>
+            </div>
+            <div class="flex gap-4 items-start px-4 py-3 rounded-lg bg-ash/50">
+              <div>
+                <code class="param-name font-mono text-sm">worker</code>
+                <span class="param-type text-xs ml-2">boolean</span>
+                <span class="param-default text-xs ml-2">default: true</span>
+              </div>
+              <p class="text-silver text-sm"><code class="font-mono text-accent-light">false</code> decodes on the page&rsquo;s thread, as does any environment without Web Workers, such as Node. The page then provides the decoder: load <code class="font-mono text-accent-light">hevc-decode.js</code> with a script tag, or set <code class="font-mono text-accent-light">wasmUrl</code>.</p>
+            </div>
+            <div class="flex gap-4 items-start px-4 py-3 rounded-lg bg-ash/50">
+              <div>
+                <code class="param-name font-mono text-sm">workerUrl</code>
+                <span class="param-type text-xs ml-2">string</span>
+              </div>
+              <p class="text-silver text-sm">URL of a served <code class="font-mono text-accent-light">decode-worker.js</code>, in place of the embedded worker.</p>
+            </div>
+            <div class="flex gap-4 items-start px-4 py-3 rounded-lg bg-ash/50">
+              <div>
+                <code class="param-name font-mono text-sm">wasmUrl</code>
+                <span class="param-type text-xs ml-2">string</span>
+              </div>
+              <p class="text-silver text-sm">URL of the Emscripten glue. Needs <code class="font-mono text-accent-light">workerUrl</code> or <code class="font-mono text-accent-light">worker: false</code>. With <code class="font-mono text-accent-light">workerUrl</code>, defaults to <code class="font-mono text-accent-light">hevc-decode.js</code> next to the worker.</p>
+            </div>
+            <div class="flex gap-4 items-start px-4 py-3 rounded-lg bg-ash/50">
+              <div>
+                <code class="param-name font-mono text-sm">wasmBinaryUrl</code>
+                <span class="param-type text-xs ml-2">string</span>
+              </div>
+              <p class="text-silver text-sm">URL of <code class="font-mono text-accent-light">hevc-decode.wasm</code>. Needs <code class="font-mono text-accent-light">workerUrl</code> or <code class="font-mono text-accent-light">worker: false</code>. Defaults to the glue&rsquo;s directory.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="px-6 py-20" aria-label="Content Security Policy">
+      <div class="max-w-3xl mx-auto">
+        <h2 class="text-3xl md:text-4xl font-bold text-white text-center mb-4">Content Security Policy</h2>
+        <p class="text-silver text-center max-w-2xl mx-auto mb-12">
+          The embedded worker needs <code class="font-mono text-accent-light">worker-src blob:</code>, and WebAssembly needs <code class="font-mono text-accent-light">script-src &#39;wasm-unsafe-eval&#39;</code>.
+        </p>
+
+        <div class="code-block rounded-xl p-6 mb-6">
+          <div class="flex items-center gap-2 mb-4" aria-hidden="true">
+            <div class="w-3 h-3 rounded-full bg-red-500/60"></div>
+            <div class="w-3 h-3 rounded-full bg-yellow-500/60"></div>
+            <div class="w-3 h-3 rounded-full bg-green-500/60"></div>
+            <span class="text-xs text-silver/50 ml-2 font-mono">terminal — if blob: is not an option</span>
+          </div>
+          <pre class="text-sm font-mono leading-relaxed overflow-x-auto"><code><span class="text-silver/50">$</span> <span class="text-accent">cp</span> node_modules/@hevcjs/mediabunny-plugin/dist/decode-worker.js public/
+<span class="text-silver/50">$</span> <span class="text-accent">cp</span> node_modules/@hevcjs/core/dist/wasm/hevc-decode.js public/
+<span class="text-silver/50">$</span> <span class="text-accent">cp</span> node_modules/@hevcjs/core/dist/wasm/hevc-decode.wasm public/</code></pre>
+        </div>
+        <div class="code-block rounded-xl p-6 mb-6">
+          <div class="flex items-center gap-2 mb-4" aria-hidden="true">
+            <div class="w-3 h-3 rounded-full bg-red-500/60"></div>
+            <div class="w-3 h-3 rounded-full bg-yellow-500/60"></div>
+            <div class="w-3 h-3 rounded-full bg-green-500/60"></div>
+            <span class="text-xs text-silver/50 ml-2 font-mono">app.js</span>
+          </div>
+          <pre class="text-sm font-mono leading-relaxed overflow-x-auto"><code><span class="text-accent">await</span> registerHevcDecoder({ workerUrl: <span class="text-green-400">'/decode-worker.js'</span> });</code></pre>
+        </div>
+        <div class="px-4 py-3 rounded-lg bg-smoke border border-ash text-sm text-silver">
+          The served worker needs <code class="font-mono text-accent-light">worker-src &#39;self&#39;</code>. A worker on another origin, a CDN for instance, is started from a blob URL and runs with your page&rsquo;s origin: serve it, the glue and the binary only from sources you trust. That path also needs <code class="font-mono text-accent-light">connect-src</code> for the worker&rsquo;s host, <code class="font-mono text-accent-light">worker-src blob:</code> and <code class="font-mono text-accent-light">wasmUrl</code>.
+        </div>
+        <div class="px-4 py-3 rounded-lg bg-smoke border border-ash text-sm text-silver mt-4">
+          <span class="text-white font-medium">Size:</span> the decoder is part of the module, 525 KB, 189 KB gzipped. Import it with <code class="font-mono">await import()</code> to keep it out of the initial load.
+        </div>
+      </div>
+    </section>
+
+    <section class="px-6 py-20" aria-label="Frequently asked questions">
+      <div class="max-w-3xl mx-auto">
+        <h2 class="text-3xl md:text-4xl font-bold text-white text-center mb-12">FAQ</h2>
+
+        <div class="space-y-4">
+          <details>
+            <summary>Does it transcode to H.264?</summary>
+            <div class="faq-answer">
+              <p>No. The plugin decodes HEVC and hands Mediabunny the raw frames. Nothing is re-encoded, so it does not need a WebCodecs H.264 encoder.</p>
+            </div>
+          </details>
+          <details>
+            <summary>What happens when the browser decodes HEVC itself?</summary>
+            <div class="faq-answer">
+              <p>The plugin stays out of the way: it only claims the profiles WebCodecs reports as unsupported. Pass force: true to decode with hevc.js everywhere, for testing.</p>
+            </div>
+          </details>
+          <details>
+            <summary>Do I need to copy the WASM files to my server?</summary>
+            <div class="faq-answer">
+              <p>No. The worker and the decoder are embedded in the package. You only serve them yourself, through workerUrl, when your Content Security Policy refuses blob: workers.</p>
+            </div>
+          </details>
+          <details>
+            <summary>Which HEVC profiles are decoded?</summary>
+            <div class="faq-answer">
+              <p>Main and Main 10, 4:2:0. Other HEVC tracks are left to WebCodecs.</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- CTA -->
+    <section class="px-6 py-20" aria-label="Get started">
+      <div class="max-w-3xl mx-auto text-center">
+        <h2 class="text-3xl md:text-4xl font-bold text-white mb-4">Get started</h2>
+        <p class="text-silver mb-8">Install the package and start reading HEVC files.</p>
+
+        <code class="text-sm font-mono text-silver/60 bg-ash/50 px-4 py-2 rounded-lg">npm install @hevcjs/mediabunny-plugin</code>
+
+        <div class="flex flex-wrap gap-4 justify-center mt-8">
+          <a href="https://www.npmjs.com/package/@hevcjs/mediabunny-plugin" target="_blank" rel="noopener noreferrer"
+             class="inline-flex items-center gap-2 px-6 py-3 bg-white text-ink font-semibold rounded-lg hover:bg-bone transition-colors">
+            npm
+          </a>
+          <a href="https://github.com/lid-labs/hevc.js" target="_blank" rel="noopener noreferrer"
+             class="inline-flex items-center gap-2 px-6 py-3 bg-accent/15 text-accent-light font-semibold rounded-lg border border-accent/25 hover:bg-accent/25 transition-colors">
+            <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
+            GitHub
+          </a>
+          <a href="../../demo/mediabunny.html"
+             class="inline-flex items-center gap-2 px-6 py-3 bg-accent/15 text-accent-light font-semibold rounded-lg border border-accent/25 hover:bg-accent/25 transition-colors">
+            Live demo
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="px-6 py-12 border-t border-ash">
+    <div class="max-w-5xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
+      <div class="text-silver/50 text-sm">
+        <a href="../" class="text-silver hover:text-white">Home</a> &middot;
+        <a href="dashjs-plugin.html" class="text-silver hover:text-white">dash.js plugin</a> &middot;
+        <a href="shaka-plugin.html" class="text-silver hover:text-white">Shaka plugin</a> &middot;
+        <a href="hlsjs-plugin.html" class="text-silver hover:text-white">hls.js plugin</a> &middot;
+        <a href="comparison.html" class="text-silver hover:text-white">vs alternatives</a> &middot;
+        <a href="https://github.com/lid-labs/hevc.js" class="text-silver hover:text-white" rel="noopener noreferrer" target="_blank">GitHub</a> &middot;
+        <a href="https://www.npmjs.com/package/@hevcjs/mediabunny-plugin" class="text-silver hover:text-white" rel="noopener noreferrer" target="_blank">npm</a>
+      </div>
+      <div class="text-silver/50 text-sm">
+        <a href="../legal.html" class="text-silver hover:text-white">Mentions légales</a> &middot; &copy; Lion informatique et Développement (LID) &middot; Built by <a href="https://www.developpement.ai" class="text-accent hover:text-accent-light" rel="noopener noreferrer" target="_blank">developpement.ai</a> &middot;
+        <a href="https://www.developpement.ai/blog/hevcjs-decodeur-h265-navigateur-wasm" class="text-silver hover:text-white" rel="noopener noreferrer" target="_blank">Case study</a>
+      </div>
+    </div>
+  </footer>
+
+<script data-goatcounter="https://privaloops.goatcounter.com/count"
+        async src="//gc.zgo.at/count.js"></script>
+</body>
+</html>

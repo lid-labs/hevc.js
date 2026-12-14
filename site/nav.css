@@ -48,6 +48,29 @@
 .site-nav .site-star:hover { background: #fff3c4; }
 .site-star svg { width: 1.15em; height: 1.15em; fill: #ffb800; }
 
+/* Second row on the docs pages: switches between the plugins' documentation. */
+.doc-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 0.25rem;
+  padding: 0 1rem;
+  border-bottom: 1px solid #27272a;
+  font-family: Inter, system-ui, -apple-system, sans-serif;
+}
+.doc-tabs a {
+  color: #a1a1aa;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  padding: 0.85rem 1rem;
+  border-bottom: 2px solid transparent;
+}
+.doc-tabs a:hover { color: #fff; }
+.doc-tabs a[aria-current="page"] { color: #fff; border-bottom-color: #818cf8; }
+.doc-tabs a:focus-visible { outline: 2px solid #818cf8; outline-offset: -2px; }
+
 @media (max-width: 860px) {
   /* Two rows: brand and star, then the links, which scroll sideways if needed. */
   .site-nav { flex-wrap: wrap; gap: 0.5rem; padding: 0.6rem 1rem; }
