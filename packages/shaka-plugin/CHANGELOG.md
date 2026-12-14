@@ -1,5 +1,12 @@
 # @hevcjs/shaka-plugin
 
+## 0.5.11
+
+### Patch Changes
+
+- Updated dependencies [[`b2c60a0`](https://github.com/lid-labs/hevc.js/commit/b2c60a0ef1785be81c71affc32dd292a4059276c)]:
+  - @hevcjs/core@1.9.3
+
 ## 0.5.10
 
 ### Patch Changes
