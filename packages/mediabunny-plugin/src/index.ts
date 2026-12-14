@@ -210,7 +210,7 @@ class HevcDecoder extends CustomVideoDecoder {
       } catch (error) {
         if (!worker.embedded) throw error;
         const reason = error instanceof Error ? error.message : String(error);
-        throw new Error(`${reason} (a Content Security Policy must allow \`worker-src blob:\`, or pass \`workerUrl\`)`);
+        throw new Error(`${reason} (if a Content Security Policy blocks blob: workers, allow \`worker-src blob:\` or pass \`workerUrl\`)`);
       }
       return;
     }
