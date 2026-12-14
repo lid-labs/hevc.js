@@ -1,0 +1,56 @@
+/* Navigation bar shared by the home page, the docs and the demos, in the hero's colours.
+   Sticky rather than fixed: it takes its own height, so no page compensates for it. */
+.site-nav {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 1.75rem;
+  padding: 0.75rem 1.5rem;
+  background: linear-gradient(102deg, #3a12c4 0%, #7a12c0 34%, #d8127d 66%, #ff7a18 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.25);
+  font-family: Inter, system-ui, -apple-system, sans-serif;
+}
+.site-nav a { color: #fff; text-decoration: none; white-space: nowrap; }
+.site-nav a:focus-visible { outline: 3px solid #fff; outline-offset: -3px; }
+.site-nav .site-nav-brand {
+  font-family: 'Bricolage Grotesque', Inter, system-ui, sans-serif;
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1;
+}
+.site-nav-links { display: flex; gap: 0.25rem; min-width: 0; overflow-x: auto; }
+.site-nav-links a {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1;
+  padding: 0.6rem 0.75rem;
+  border-radius: 9999px;
+}
+.site-nav-links a:hover { background: rgba(255, 255, 255, 0.14); }
+.site-nav-links a.active { background: rgba(255, 255, 255, 0.24); }
+.site-nav .site-star {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.6rem 1.1rem;
+  border-radius: 9999px;
+  background: #fff;
+  color: #14062e;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.site-nav .site-star:hover { background: #fff3c4; }
+.site-star svg { width: 1.15em; height: 1.15em; fill: #ffb800; }
+
+@media (max-width: 860px) {
+  /* Two rows: brand and star, then the links, which scroll sideways if needed. */
+  .site-nav { flex-wrap: wrap; gap: 0.5rem; padding: 0.6rem 1rem; }
+  .site-nav .site-star { order: 2; }
+  .site-nav-links { order: 3; width: 100%; }
+}
