@@ -73,6 +73,7 @@
   function autoloadFirstPreset(load) {
     if (new URLSearchParams(location.search).get("autoload") === "0") return;
     function start() {
+      initTranscodeToggle();
       var first = document.querySelector(".demo-presets .demo-btn[data-src]");
       if (first) load(first.dataset.src, { autoplay: false });
     }
@@ -87,33 +88,43 @@
   }
 
   /**
-   * Disable the "Force transcoding" toggle where it cannot work. The intercept
-   * patches classic MediaSource, and iPhone Safari exposes only
-   * ManagedMediaSource (iOS 17.1+), so checking the box there used to start a
-   * load that stopped with an error message. Say so on the label instead, before
-   * the click. HEVC is native on those devices anyway, so nothing is lost but
-   * the ability to demo the WASM pipeline.
+   * Set up the "Force transcoding" toggle.
+   *
+   * Disable it where it cannot work. The intercept patches classic MediaSource,
+   * and iPhone Safari exposes only ManagedMediaSource (iOS 17.1+), so checking
+   * the box there used to start a load that stopped with an error message. Say
+   * so on the label instead, before the click. A page whose toggle carries
+   * `data-managed-mse-ok` is exempt: Shaka's forceTransmux feeds its own
+   * SourceBuffers and never goes through the intercept.
+   *
+   * `?force=1` then checks the box, so a forced-transcode run can be started
+   * from a link — on iPhone there is no other way to reach the toggle's state
+   * before the autoloaded preset starts. Idempotent: autoloadFirstPreset calls
+   * it again so the order of the two DOMContentLoaded listeners does not matter.
    */
-  function markTranscodeUnavailable() {
-    if (typeof MediaSource !== "undefined") return;
+  function initTranscodeToggle() {
     var box = document.getElementById("force-transcode");
-    var label = document.querySelector('label[for="force-transcode"]');
     if (!box) return;
-    box.checked = false;
-    box.disabled = true;
-    if (label) {
-      label.textContent =
-        "Force transcoding — unavailable here: this browser exposes only " +
-        "ManagedMediaSource, which the intercept cannot patch. HEVC plays natively.";
+    if (typeof MediaSource === "undefined" && !box.hasAttribute("data-managed-mse-ok")) {
+      var label = document.querySelector('label[for="force-transcode"]');
+      box.checked = false;
+      box.disabled = true;
+      if (label) {
+        label.textContent =
+          "Force transcoding — unavailable here: this browser exposes only " +
+          "ManagedMediaSource, which the intercept cannot patch. HEVC plays natively.";
+      }
+      return;
     }
+    if (new URLSearchParams(location.search).get("force") === "1") box.checked = true;
   }
 
   // Runs on load for every page carrying the toggle; the inline script may run
   // before or after DOMContentLoaded, so handle both as autoloadFirstPreset does.
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", markTranscodeUnavailable);
+    document.addEventListener("DOMContentLoaded", initTranscodeToggle);
   } else {
-    markTranscodeUnavailable();
+    initTranscodeToggle();
   }
 
   global.hevcDemo = {

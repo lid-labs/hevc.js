@@ -73,3 +73,34 @@ test.describe('Shaka Player', () => {
     });
   }
 });
+
+// ?force=1 pre-checks the "Force transcoding" toggle, so a forced run can be
+// started from a link. iPhone Safari is emulated by deleting the classic
+// MediaSource global: the Shaka page keeps its toggle (forceTransmux never
+// goes through the intercept), the dash.js page still disables it.
+test.describe('?force=1 and ManagedMediaSource-only browsers', () => {
+  const hideClassicMse = () => {
+    delete (window as unknown as Record<string, unknown>).MediaSource;
+  };
+
+  test('shaka.html?force=1 checks the toggle', async ({ page }) => {
+    await loadDemoPage(page, 'shaka.html?force=1');
+    await expect(page.locator('#force-transcode')).toBeChecked();
+  });
+
+  test('shaka.html keeps the toggle without classic MediaSource', async ({ page }) => {
+    await page.addInitScript(hideClassicMse);
+    await loadDemoPage(page, 'shaka.html?force=1');
+    const toggle = page.locator('#force-transcode');
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).toBeChecked();
+  });
+
+  test('dash.html still disables the toggle without classic MediaSource', async ({ page }) => {
+    await page.addInitScript(hideClassicMse);
+    await loadDemoPage(page, 'dash.html?force=1');
+    const toggle = page.locator('#force-transcode');
+    await expect(toggle).toBeDisabled();
+    await expect(toggle).not.toBeChecked();
+  });
+});

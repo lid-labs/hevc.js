@@ -478,7 +478,7 @@ hevc.js/
 
 **Docs:** [dash.js plugin](https://hevcjs.dev/docs/dashjs-plugin.html) · [Shaka plugin](https://hevcjs.dev/docs/shaka-plugin.html) · [hls.js plugin](https://hevcjs.dev/docs/hlsjs-plugin.html) · [Mediabunny plugin](https://hevcjs.dev/docs/mediabunny-plugin.html)
 
-Each demo includes a **"Force transcoding"** toggle to bypass native HEVC detection — useful for testing the WASM pipeline on browsers that already support HEVC.
+Each demo includes a **"Force transcoding"** toggle to bypass native HEVC detection — useful for testing the WASM pipeline on browsers that already support HEVC. Add `?force=1` to the page URL to have it checked on arrival. On iPhone Safari, which exposes only `ManagedMediaSource`, the toggle stays available on the Shaka demo only (`shaka.html?force=1`): the dash.js and hls.js plugins go through the MSE intercept, which needs classic `MediaSource`.
 
 ### Run locally
 
