@@ -36,14 +36,19 @@ function pickH264Codec(w: number, h: number): string {
 }
 
 /**
- * Tried in this order. `realtime` is what a live transcode wants; `quality`
- * is the fallback, and the two configs differ by `latencyMode` alone.
+ * Tried in this order, and the two configs differ by `latencyMode` alone.
+ * `quality` comes first (#442). Measured on an Apple M4 Pro, 2026-12-22, 120
+ * frames of the BBB demo streams per run, clean and with luma noise: Chrome
+ * 159 and Safari 27.2 dropped frames silently in `realtime` at low bitrates
+ * (Safari from 3 Mbit/s at 1080p), and never in `quality`, which encoded as
+ * fast or faster. `realtime` stays as the fallback for a backend that refuses
+ * `quality`. iOS, Windows and Android are not measured.
  *
  * Why trying has to be asynchronous. Measured in a worker with the config
  * `buildEncoderConfig()` produces, at 720p, 1080p and 4K alike, on an Apple
  * M4 Pro / macOS 27.2.1, 2026-11-14:
  *
- * - Chrome 157 encodes in both modes, which is why `realtime` stays first.
+ * - Chrome 157 encodes in both modes.
  * - Zen 1.24.1b (Gecko 159) refuses `realtime` *asynchronously*:
  *   `isConfigSupported()` answers `true`, `configure()` does not throw, the
  *   state is `configured` — and then the encoder closes, the `error` callback
@@ -59,7 +64,7 @@ function pickH264Codec(w: number, h: number): string {
  * string that names no fork, so it cannot be told apart from the Gecko
  * builds nobody here has measured.
  */
-const LATENCY_MODES = ["realtime", "quality"] as const;
+const LATENCY_MODES = ["quality", "realtime"] as const;
 
 /** Resolution `checkSupport()` probes when the caller does not know one yet. */
 const PROBE_WIDTH = 1280;
@@ -202,7 +207,7 @@ export class H264Encoder {
       //
       // Every failure is named, not just the last. Whoever hits this is
       // debugging a browser that claims to encode H.264 and does not, and
-      // "quality was refused" alone does not say whether realtime was tried.
+      // "realtime was refused" alone does not say whether quality was tried.
       throw new Error(
         failures.length > 0
           ? `VideoEncoder.configure() refused every latency mode (${failures.join("; ")})`
@@ -215,7 +220,7 @@ export class H264Encoder {
   }
 
   /**
-   * The latency mode this encoder actually got. `"quality"` means `"realtime"`
+   * The latency mode this encoder actually got. `"realtime"` means `"quality"`
    * was refused by the backend; output format is identical either way.
    */
   get latencyMode(): LatencyMode {
