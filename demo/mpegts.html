@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>hevc.js — mpegts.js HEVC Playback (MPEG-TS, FLV)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="demo.css">
+  <link rel="stylesheet" href="../site/nav.css">
+</head>
+<body>
+
+<nav class="site-nav">
+    <a href="../site/" class="site-nav-brand">hevc.js</a>
+    <div class="site-nav-links">
+      <a href="dash.html">dash.js</a>
+      <a href="shaka.html">Shaka</a>
+      <a href="hls.html">hls.js</a>
+      <a href="mpegts.html" class="active" aria-current="page">mpegts.js</a>
+      <a href="./">Core decoder</a>
+      <a href="https://github.com/lid-labs/hevc.js#mpegtsjs">Docs</a>
+    </div>
+    <a class="site-star" href="https://github.com/lid-labs/hevc.js" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.9L12 17.8 5.8 21.1 7 14.2 2 9.3l6.9-1z"/></svg>Star</a>
+  </nav>
+
+<main class="demo-main">
+  <h1 class="demo-title">mpegts.js HEVC Playback</h1>
+  <p class="demo-subtitle">HEVC over MPEG-TS and FLV played via mpegts.js + WASM transcoding (HEVC &rarr; H.264). No plugin: the core MSE intercept is enough.</p>
+
+  <div class="demo-controls">
+    <input type="text" id="stream-url" class="demo-input" placeholder="Enter an HEVC .ts or .flv URL (HTTP, VOD or live)...">
+    <button class="demo-btn demo-btn-primary" onclick="loadStream()">Load</button>
+  </div>
+  <div class="demo-presets">
+    <button class="demo-btn" data-src="streams/mpegts_720p/hevc.ts" onclick="loadStream(this.dataset.src)">MPEG-TS 720p + audio (10s)</button>
+    <button class="demo-btn" data-src="streams/mpegts_720p/hevc.flv" onclick="loadStream(this.dataset.src)">FLV 720p + audio (10s)</button>
+  </div>
+
+  <div class="demo-toggle">
+    <input type="checkbox" id="force-transcode" class="demo-toggle-switch">
+    <label for="force-transcode" class="demo-toggle-label">Force transcoding (bypass native HEVC detection)</label>
+  </div>
+
+  <video id="player" class="demo-video" controls playsinline></video>
+  <div id="status" class="demo-status">Loading...</div>
+  <div id="perf-overlay" class="demo-status" style="font-family:monospace;font-size:13px;">
+    <span id="perf-quality">source: —</span> ·
+    <span id="perf-onscreen">on screen: —</span> ·
+    <span id="perf-speed">speedX: —</span>
+  </div>
+  <textarea id="log" class="demo-log" readonly></textarea>
+
+  <div class="demo-code"><span class="cm">// Zero build — load everything from a CDN. Install the intercept before</span>
+<span class="cm">// mpegts.js creates its MediaSource, and keep that MediaSource on the main</span>
+<span class="cm">// thread: with enableWorkerForMSE it lives in a worker the intercept cannot reach.</span>
+<span class="kw">import</span> { <span class="fn">installMSEIntercept</span> } <span class="kw">from</span> <span class="str">'https://esm.sh/@hevcjs/core@1'</span>;
+
+<span class="kw">if</span> (<span class="kw">typeof</span> MediaSource !== <span class="str">'undefined'</span> &amp;&amp; !MediaSource.<span class="fn">isTypeSupported</span>(<span class="str">'video/mp4; codecs="hvc1.1.6.L93.B0"'</span>)) {
+  <span class="fn">installMSEIntercept</span>({
+    workerUrl: <span class="str">'https://unpkg.com/@hevcjs/core@1/dist/transcode-worker.js'</span>,
+    wasmUrl:   <span class="str">'https://unpkg.com/@hevcjs/core@1/dist/wasm/hevc-decode.js'</span>,
+  });
+}
+
+<span class="kw">const</span> player = mpegts.<span class="fn">createPlayer</span>({ type: <span class="str">'flv'</span>, isLive: <span class="kw">true</span>, url: streamUrl },
+                                   { enableWorkerForMSE: <span class="kw">false</span> });
+player.<span class="fn">attachMediaElement</span>(videoElement);
+player.<span class="fn">load</span>();</div>
+</main>
+
+<footer class="demo-footer">
+  <a href="https://hevcjs.dev">hevc.js</a> &middot; <a href="https://github.com/lid-labs/hevc.js">GitHub</a> &middot; MIT License
+</footer>
+
+<script src="demo-utils.js"></script>
+<!-- mpegts.js -->
+<script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.8.2/dist/mpegts.js"></script>
+<!-- hevc.js core intercept -->
+<script src="mpegts-bundle.js"></script>
+
+<script>
+const logEl = document.getElementById('log');
+function log(...args) {
+  const line = args.map(a => {
+    if (a instanceof Error) return `${a.name}: ${a.message}`;
+    if (typeof a === 'object') return JSON.stringify(a);
+    return String(a);
+  }).join(' ');
+  logEl.value += line + '\n';
+  logEl.scrollTop = logEl.scrollHeight;
+}
+const _log = console.log, _warn = console.warn, _err = console.error;
+console.log = (...a) => { _log(...a); log('[log]', ...a); };
+console.warn = (...a) => { _warn(...a); log('[warn]', ...a); };
+console.error = (...a) => { _err(...a); log('[ERROR]', ...a); };
+
+// Read before the intercept is ever installed: once it is, isTypeSupported
+// answers for the H.264 equivalent.
+const nativeHevc = typeof MediaSource !== 'undefined'
+  && MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"');
+
+let player = null;
+let busHits = 0;
+
+HevcMpegts.subscribeSegmentStat((stat) => {
+  busHits++;
+  document.getElementById('perf-quality').textContent = 'source: ' + stat.width + 'x' + stat.height;
+  document.getElementById('perf-speed').textContent = 'speedX: ' + stat.speedX.toFixed(2);
+  console.log('[demo/perf-bus]', '#' + busHits,
+    stat.width + 'x' + stat.height,
+    'speedX=' + stat.speedX.toFixed(2),
+    'totalMs=' + stat.totalMs.toFixed(0),
+    'frames=' + stat.frames);
+});
+
+async function loadStream(presetUrl, { autoplay = true } = {}) {
+  const url = presetUrl || document.getElementById('stream-url').value.trim();
+  if (!url) return;
+  document.getElementById('stream-url').value = url;
+  hevcDemo.markActivePreset(url);
+  console.log('[demo] loadStream', url);
+
+  if (player) { player.destroy(); player = null; }
+  HevcMpegts.uninstallMSEIntercept();
+
+  const video = document.getElementById('player');
+  const forceTranscode = document.getElementById('force-transcode').checked;
+
+  if (typeof mpegts === 'undefined' || !mpegts.isSupported()) {
+    document.getElementById('status').textContent = 'mpegts.js failed to load or MSE is unavailable.';
+    return;
+  }
+
+  // iPhone Safari exposes ManagedMediaSource only: the intercept, which
+  // patches classic MediaSource, cannot install there.
+  if (typeof MediaSource === 'undefined') {
+    document.getElementById('status').textContent =
+      'This browser has no classic MediaSource (iPhone Safari has ManagedMediaSource only): ' +
+      'the transcoding intercept cannot run here.';
+    return;
+  }
+
+  const qp = new URLSearchParams(location.search);
+  if (forceTranscode || !nativeHevc) {
+    if (!HevcMpegts.H264Encoder.isSupported() || !(await HevcMpegts.H264Encoder.checkSupport())) {
+      document.getElementById('status').textContent =
+        'This browser cannot encode H.264 with WebCodecs. HEVC transcoding is not available. Try Chrome or Edge 94+.';
+      return;
+    }
+    // ?workerUrl=off keeps transcoding on the main thread, as on the other pages.
+    const workerUrlParam = qp.get('workerUrl') === 'off' ? 'off' : hevcDemo.safeAssetUrl(qp.get('workerUrl'), 'workerUrl');
+    const workerUrl = workerUrlParam === 'off'
+      ? undefined
+      : (workerUrlParam || './transcode-worker.js');
+    console.log('[demo] forceTranscode =', forceTranscode, '· native HEVC =', nativeHevc);
+    console.log('[demo] workerUrl =', workerUrl || '(none — main thread)');
+    console.log('[demo] installMSEIntercept');
+    HevcMpegts.installMSEIntercept({
+      wasmUrl: hevcDemo.safeAssetUrl(qp.get('wasmUrl'), 'wasmUrl'),
+      wasmBinaryUrl: hevcDemo.safeAssetUrl(qp.get('wasmBinaryUrl'), 'wasmBinaryUrl'),
+      workerUrl,
+      logLevel: qp.get('logLevel') || undefined,
+    });
+  } else {
+    console.log('[demo] Native HEVC support detected — playing without transcoding');
+  }
+
+  // mpegts.js reads the container from `type`; a live URL keeps the default
+  // VOD settings off (?live=1 for an endless HTTP-FLV / HTTP-TS stream).
+  const type = /\.flv(\?|$)/i.test(url) ? 'flv' : 'mpegts';
+  player = mpegts.createPlayer(
+    { type, isLive: qp.get('live') === '1', url: new URL(url, location.href).href },
+    // The intercept patches the main-thread MediaSource. With
+    // enableWorkerForMSE, mpegts.js would create it in its own worker, out of
+    // the intercept's reach, and the HEVC SourceBuffer would be refused (#395).
+    { enableWorkerForMSE: false },
+  );
+  player.on(mpegts.Events.ERROR, (errType, detail, info) => {
+    console.error('[demo] mpegts.js error', errType, detail, info && info.msg ? info.msg : '');
+  });
+  player.on(mpegts.Events.MEDIA_INFO, (info) => {
+    console.log('[demo] media info —', info.mimeType);
+    document.getElementById('status').textContent = 'Playing via mpegts.js + hevc.js';
+  });
+  player.attachMediaElement(video);
+  player.load();
+  if (autoplay) video.play().catch((e) => console.warn('[demo] video.play() blocked', e?.message));
+  document.getElementById('status').textContent =
+    autoplay ? 'Loaded — playback should start' : 'Loaded — press play';
+}
+
+hevcDemo.trackDecodedResolution(
+  document.getElementById('player'),
+  document.getElementById('perf-onscreen'),
+);
+document.getElementById('status').textContent = 'Ready — choose a preset or enter a .ts / .flv URL';
+
+// Show media on arrival rather than an empty player; ?autoload=0 opts out.
+hevcDemo.autoloadFirstPreset(loadStream);
+</script>
+<script data-goatcounter="https://privaloops.goatcounter.com/count"
+        async src="//gc.zgo.at/count.js"></script>
+</body>
+</html>
