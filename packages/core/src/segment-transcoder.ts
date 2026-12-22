@@ -895,6 +895,9 @@ export function pairChunksWithFrames(
   frames.forEach((f, j) => frameByUs.set(ptsToUs(f.pts, timescale), j));
   const frameOf = chunks.map((c) => frameByUs.get(c.timestamp));
 
+  // The muxed segment starts at the first frame's timestamp, so the first
+  // chunk kept covers from there even if the frames before it were dropped.
+  const firstKept = frameOf.findIndex((j) => j !== undefined);
   const samples = chunks.map((c, k) => {
     const j = frameOf[k];
     let duration: number;
@@ -904,7 +907,8 @@ export function pairChunksWithFrames(
     } else {
       let next: number | undefined;
       for (let n = k + 1; n < chunks.length && next === undefined; n++) next = frameOf[n];
-      duration = closeDuration(frames[j]!, next !== undefined ? frames[next]!.pts : successorOfLast);
+      const start = k === firstKept ? { ...frames[j]!, pts: frames[0]!.pts } : frames[j]!;
+      duration = closeDuration(start, next !== undefined ? frames[next]!.pts : successorOfLast);
     }
     return { data: c.data, duration, isKeyframe: c.isKeyframe, compositionTimeOffset: 0 };
   });

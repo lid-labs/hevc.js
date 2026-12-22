@@ -739,6 +739,19 @@ describe("SegmentTranscoder.processMediaSegment decode/encode interleaving", () 
     expect(t.lastPerfStats!.droppedFrames).toBe(2);
   });
 
+  it("starts the first chunk kept at the segment's start when the first frame is dropped", async () => {
+    const { t, muxed } = setup(10, new Set(), new Set([0]));
+
+    await t.processMediaSegment(new Uint8Array(8));
+
+    const durations = muxed[0]!.samples.map((s) => s.duration);
+    expect(durations).toHaveLength(9);
+    // The segment is still muxed from slot 0, so the first chunk kept spans it
+    expect(muxed[0]!.baseTime).toBe(0);
+    expect(durations[0]).toBe(7200);
+    expect(durations.reduce((a, b) => a + b, 0)).toBe(36000);
+  });
+
   it("holds the previous picture on the streaming path too, across a batch boundary", async () => {
     // BATCH_SIZE is 30: slot 29 ends the first batch, slot 40 sits in the second.
     const { t, muxed } = setup(70, new Set(), new Set([29, 40]));
