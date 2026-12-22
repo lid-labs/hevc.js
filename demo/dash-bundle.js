@@ -11735,9 +11735,14 @@ var HevcDash = (() => {
       }
       const tDemux0 = performance.now();
       const samples = this._demuxer.parseSegment(data);
+      const audioSamples = this._demuxer.drainAudioSamples();
       if (samples.length === 0) return null;
       const tDemuxEnd = performance.now();
-      const segmentBaseTime = rebaseSamplesToTfdt(samples, extractTfdt(data));
+      const videoTfdt = extractTfdt(data, samples[0].trackId);
+      const audioTfdt = audioSamples.length > 0 ? extractTfdt(data, this._demuxer.audioTrack.trackId) : null;
+      const inSync = audioSamples.length === 0 || videoTfdt !== null && audioTfdt !== null;
+      const segmentBaseTime = rebaseSamplesToTfdt(samples, inSync ? videoTfdt : null);
+      rebaseSamplesToTfdt(audioSamples, inSync ? audioTfdt : null);
       if (!this._fpsAutoDetected && !this._config.fps && samples[0].duration > 0) {
         this._fps = this._timescale / samples[0].duration;
         this._fpsAutoDetected = true;
@@ -11822,7 +11827,6 @@ var HevcDash = (() => {
       }));
       const muxBaseTime = assigned.length > 0 ? assigned[0].pts : segmentBaseTime;
       let mediaSegment;
-      const audioSamples = this._audioConfig ? this._demuxer.drainAudioSamples() : [];
       if (this._audioConfig && audioSamples.length > 0) {
         mediaSegment = this._muxer.muxSegmentAV(
           muxerSamples,
@@ -11873,7 +11877,7 @@ var HevcDash = (() => {
       const samples = this._demuxer.parseSegment(data);
       if (samples.length === 0) return;
       const tDemuxEnd = performance.now();
-      const segmentBaseTime = rebaseSamplesToTfdt(samples, extractTfdt(data));
+      const segmentBaseTime = rebaseSamplesToTfdt(samples, extractTfdt(data, samples[0].trackId));
       if (!this._fpsAutoDetected && !this._config.fps && samples[0].duration > 0) {
         this._fps = this._timescale / samples[0].duration;
         this._fpsAutoDetected = true;
@@ -12211,7 +12215,7 @@ var HevcDash = (() => {
     }
     return tfdt;
   }
-  function extractTfdt(data) {
+  function extractTfdt(data, trackId) {
     const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
     const len = data.byteLength;
     const eachBox = (from, to, visit) => {
@@ -12224,34 +12228,34 @@ var HevcDash = (() => {
       }
     };
     let tfdt = null;
-    let trafCount = 0;
-    const trackIds = /* @__PURE__ */ new Set();
+    let found = false;
     eachBox(0, len, (type, start2, end) => {
       if (type !== 1836019558) return;
       eachBox(start2, end, (childType, childStart, childEnd) => {
-        if (childType !== 1953653094) return;
-        const isFirstTraf = ++trafCount === 1;
-        let trackId = null;
+        if (childType !== 1953653094 || found) return;
+        let trafTrackId = null;
+        let trafTfdt = null;
         eachBox(childStart, childEnd, (boxType, boxStart, boxEnd) => {
           if (boxType === 1952868452 && boxStart + 8 <= boxEnd) {
-            trackId = view.getUint32(boxStart + 4);
+            trafTrackId = view.getUint32(boxStart + 4);
           }
-          if (boxType !== 1952867444 || !isFirstTraf) return;
+          if (boxType !== 1952867444) return;
           const version = data[boxStart];
           if (version === 1 && boxStart + 12 <= boxEnd) {
             const hi = view.getUint32(boxStart + 4);
             const lo = view.getUint32(boxStart + 8);
             const value = hi * 4294967296 + lo;
-            tfdt = Number.isSafeInteger(value) ? value : null;
+            trafTfdt = Number.isSafeInteger(value) ? value : null;
           } else if (version === 0 && boxStart + 8 <= boxEnd) {
-            tfdt = view.getUint32(boxStart + 4);
+            trafTfdt = view.getUint32(boxStart + 4);
           }
         });
-        trackIds.add(trackId);
+        if (trafTrackId !== trackId) return;
+        found = true;
+        tfdt = trafTfdt;
       });
     });
-    const oneTrack = trafCount === 1 || trackIds.size === 1 && !trackIds.has(null);
-    return oneTrack ? tfdt : null;
+    return tfdt;
   }
   var SELF_CONTAINED_NAL_TYPES = /* @__PURE__ */ new Set([
     16,

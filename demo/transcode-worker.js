@@ -130,23 +130,28 @@
       try {
         const ret = this._api.getFrame(this._dec, index, framePtr);
         if (ret !== 0) return null;
-        return this._readFrameFromPtr(framePtr);
+        return this._readFrameFromPtr(framePtr, false);
       } finally {
         m._free(framePtr);
       }
     }
-    _extractDrainedFrame(index) {
+    _extractDrainedFrame(index, packed) {
       const m = this._m;
       const framePtr = m._malloc(this._layout.size);
       try {
         const ret = this._api.getDrainedFrame(this._dec, index, framePtr);
         if (ret !== 0) return null;
-        return this._readFrameFromPtr(framePtr);
+        return this._readFrameFromPtr(framePtr, packed);
       } finally {
         m._free(framePtr);
       }
     }
-    _readFrameFromPtr(framePtr) {
+    /**
+     * With `packed`, an 8-bit picture comes out as consecutive Uint8Array views
+     * of one I420 buffer, which toI420() hands to the encoder as it is (#440).
+     * Without it, or above 8 bits, the planes are Uint16Array.
+     */
+    _readFrameFromPtr(framePtr, packed) {
       const m = this._m;
       const at = this._layout.offset;
       const yPtr = m.getValue(framePtr + at.y, "*");
@@ -162,6 +167,15 @@
       const poc = m.getValue(framePtr + at.poc, "i32");
       const cvsId = m.getValue(framePtr + at.cvs_id, "i32");
       const bps = m.getValue(framePtr + at.bytes_per_sample, "i32");
+      if (packed && bps === 1) {
+        const ySize = width * height;
+        const cSize = cw * ch;
+        const i420 = new Uint8Array(ySize + cSize * 2);
+        const y2 = copyBytePlane(m.HEAPU8, yPtr, width, height, strideY, i420.subarray(0, ySize));
+        const cb2 = copyBytePlane(m.HEAPU8, cbPtr, cw, ch, strideC, i420.subarray(ySize, ySize + cSize));
+        const cr2 = copyBytePlane(m.HEAPU8, crPtr, cw, ch, strideC, i420.subarray(ySize + cSize));
+        return { y: y2, cb: cb2, cr: cr2, width, height, chromaWidth: cw, chromaHeight: ch, bitDepth: bd, poc, cvsId };
+      }
       const y = copyPlane(m, yPtr, width, height, strideY, bps);
       const cb = copyPlane(m, cbPtr, cw, ch, strideC, bps);
       const cr = copyPlane(m, crPtr, cw, ch, strideC, bps);
@@ -212,6 +226,16 @@
      * a picture before it has been bumped out. See docs/memory-envelope.md.
      */
     drain() {
+      return this._drain(false);
+    }
+    /**
+     * drain(), with 8-bit planes left as Uint8Array (see DecodedFrame).
+     * @internal Public as drain() at the next major of @hevcjs/core, see #444.
+     */
+    drainDecoded() {
+      return this._drain(true);
+    }
+    _drain(packed) {
       const m = this._m;
       const countPtr = m._malloc(4);
       try {
@@ -220,7 +244,7 @@
         const count = m.getValue(countPtr, "i32");
         const frames = [];
         for (let i = 0; i < count; i++) {
-          const frame = this._extractDrainedFrame(i);
+          const frame = this._extractDrainedFrame(i, packed);
           if (frame) frames.push(frame);
         }
         return frames;
@@ -233,6 +257,16 @@
      * Returns all buffered frames in display order.
      */
     flush() {
+      return this._flush(false);
+    }
+    /**
+     * flush(), with 8-bit planes left as Uint8Array (see DecodedFrame).
+     * @internal Public as flush() at the next major of @hevcjs/core, see #444.
+     */
+    flushDecoded() {
+      return this._flush(true);
+    }
+    _flush(packed) {
       const ret = this._api.flush(this._dec);
       if (ret !== 0) return [];
       const m = this._m;
@@ -244,7 +278,7 @@
           for (let i = 0; ; i++) {
             const r = this._api.getDrainedFrame(this._dec, i, framePtr);
             if (r !== 0) break;
-            frames.push(this._readFrameFromPtr(framePtr));
+            frames.push(this._readFrameFromPtr(framePtr, packed));
           }
         } finally {
           m._free(framePtr);
@@ -293,6 +327,12 @@
       }
     }
   };
+  function copyBytePlane(heap, ptr, width, height, stride, out) {
+    for (let y = 0; y < height; y++) {
+      out.set(heap.subarray(ptr + y * stride, ptr + y * stride + width), y * width);
+    }
+    return out;
+  }
   function copyPlane(m, ptr, width, height, stride, bytesPerSample) {
     const out = new Uint16Array(width * height);
     const heap = bytesPerSample === 1 ? m.HEAPU8 : m.HEAPU16;
@@ -10902,6 +10942,39 @@
     return nalUnits;
   }
 
+  // packages/core/src/i420.ts
+  function toI420(frame) {
+    const ySize = frame.width * frame.height;
+    const cSize = frame.chromaWidth * frame.chromaHeight;
+    const { y, cb, cr } = frame;
+    if (y instanceof Uint8Array && cb instanceof Uint8Array && cr instanceof Uint8Array) {
+      const buf = y.buffer;
+      if (cb.buffer === buf && cr.buffer === buf && cb.byteOffset === y.byteOffset + ySize && cr.byteOffset === cb.byteOffset + cSize) {
+        return new Uint8Array(buf, y.byteOffset, ySize + cSize * 2);
+      }
+      const i4202 = new Uint8Array(ySize + cSize * 2);
+      i4202.set(y);
+      i4202.set(cb, ySize);
+      i4202.set(cr, ySize + cSize);
+      return i4202;
+    }
+    const shift = frame.bitDepth > 8 ? frame.bitDepth - 8 : 0;
+    const i420 = new Uint8Array(ySize + cSize * 2);
+    for (let i = 0; i < ySize; i++) {
+      const v = y[i] >> shift;
+      i420[i] = v > 255 ? 255 : v;
+    }
+    for (let i = 0; i < cSize; i++) {
+      const v = cb[i] >> shift;
+      i420[ySize + i] = v > 255 ? 255 : v;
+    }
+    for (let i = 0; i < cSize; i++) {
+      const v = cr[i] >> shift;
+      i420[ySize + cSize + i] = v > 255 ? 255 : v;
+    }
+    return i420;
+  }
+
   // packages/core/src/h264-encoder.ts
   function pickH264Codec(w, h) {
     const pixels = w * h;
@@ -11016,7 +11089,7 @@
     }
     /**
      * Encode a decoded HEVC frame.
-     * Converts Uint16Array YUV planes to I420 Uint8Array, creates VideoFrame, encodes.
+     * Builds the I420 buffer (see toI420), creates VideoFrame, encodes.
      */
     encode(frame, timestampUs, keyFrame = false) {
       if (this._error) {
@@ -11024,30 +11097,11 @@
           `VideoEncoder is no longer usable in latencyMode "${this._latencyMode}" (${describeError(this._error)})`
         );
       }
-      const w = frame.width;
-      const h = frame.height;
-      const cw = frame.chromaWidth;
-      const ch = frame.chromaHeight;
-      const shift = frame.bitDepth > 8 ? frame.bitDepth - 8 : 0;
-      const ySize = w * h;
-      const cSize = cw * ch;
-      const i420 = new Uint8Array(ySize + cSize * 2);
-      for (let i = 0; i < ySize; i++) {
-        const v = frame.y[i] >> shift;
-        i420[i] = v > 255 ? 255 : v;
-      }
-      for (let i = 0; i < cSize; i++) {
-        const v = frame.cb[i] >> shift;
-        i420[ySize + i] = v > 255 ? 255 : v;
-      }
-      for (let i = 0; i < cSize; i++) {
-        const v = frame.cr[i] >> shift;
-        i420[ySize + cSize + i] = v > 255 ? 255 : v;
-      }
+      const i420 = toI420(frame);
       const videoFrame = new VideoFrame(i420, {
         format: "I420",
-        codedWidth: w,
-        codedHeight: h,
+        codedWidth: frame.width,
+        codedHeight: frame.height,
         timestamp: timestampUs,
         duration: Math.round(1e6 / this._fps),
         colorSpace: { primaries: "bt709", transfer: "bt709", matrix: "bt709" }
@@ -11721,9 +11775,14 @@
       }
       const tDemux0 = performance.now();
       const samples = this._demuxer.parseSegment(data);
+      const audioSamples = this._demuxer.drainAudioSamples();
       if (samples.length === 0) return null;
       const tDemuxEnd = performance.now();
-      const segmentBaseTime = rebaseSamplesToTfdt(samples, extractTfdt(data));
+      const videoTfdt = extractTfdt(data, samples[0].trackId);
+      const audioTfdt = audioSamples.length > 0 ? extractTfdt(data, this._demuxer.audioTrack.trackId) : null;
+      const inSync = audioSamples.length === 0 || videoTfdt !== null && audioTfdt !== null;
+      const segmentBaseTime = rebaseSamplesToTfdt(samples, inSync ? videoTfdt : null);
+      rebaseSamplesToTfdt(audioSamples, inSync ? audioTfdt : null);
       if (!this._fpsAutoDetected && !this._config.fps && samples[0].duration > 0) {
         this._fps = this._timescale / samples[0].duration;
         this._fpsAutoDetected = true;
@@ -11766,14 +11825,14 @@
         const tFeed0 = performance.now();
         this._decoder.feed(toAnnexB(sample.nalUnits));
         ptsAssigner.noteSuppressed(this._decoder.takeSuppressedPictures());
-        const frames = this._decoder.drain();
+        const frames = this._decoder.drainDecoded();
         const tDrainEnd = performance.now();
         decodeMs += tDrainEnd - tFeed0;
         encodeDrained(frames);
         encodeMs += performance.now() - tDrainEnd;
       }
       const tSegFlush = performance.now();
-      const tail = this._decoder.flush();
+      const tail = this._decoder.flushDecoded();
       decodeMs += performance.now() - tSegFlush;
       const tTailEncode = performance.now();
       encodeDrained(tail);
@@ -11808,7 +11867,6 @@
       }));
       const muxBaseTime = assigned.length > 0 ? assigned[0].pts : segmentBaseTime;
       let mediaSegment;
-      const audioSamples = this._audioConfig ? this._demuxer.drainAudioSamples() : [];
       if (this._audioConfig && audioSamples.length > 0) {
         mediaSegment = this._muxer.muxSegmentAV(
           muxerSamples,
@@ -11859,7 +11917,7 @@
       const samples = this._demuxer.parseSegment(data);
       if (samples.length === 0) return;
       const tDemuxEnd = performance.now();
-      const segmentBaseTime = rebaseSamplesToTfdt(samples, extractTfdt(data));
+      const segmentBaseTime = rebaseSamplesToTfdt(samples, extractTfdt(data, samples[0].trackId));
       if (!this._fpsAutoDetected && !this._config.fps && samples[0].duration > 0) {
         this._fps = this._timescale / samples[0].duration;
         this._fpsAutoDetected = true;
@@ -11943,14 +12001,14 @@
         const tFeed0 = performance.now();
         this._decoder.feed(toAnnexB(sample.nalUnits));
         ptsAssigner.noteSuppressed(this._decoder.takeSuppressedPictures());
-        const frames = this._decoder.drain();
+        const frames = this._decoder.drainDecoded();
         const tDrainEnd = performance.now();
         decodeMs += tDrainEnd - tFeed0;
         await ingest(frames);
         encodeMs += performance.now() - tDrainEnd;
       }
       const tSegFlush = performance.now();
-      const tail = this._decoder.flush();
+      const tail = this._decoder.flushDecoded();
       decodeMs += performance.now() - tSegFlush;
       const tTail0 = performance.now();
       await ingest(tail);
@@ -11991,7 +12049,7 @@
      */
     async flush() {
       if (!this._decoder) return null;
-      const remaining = this._decoder.flush();
+      const remaining = this._decoder.flushDecoded();
       if (remaining.length === 0) return null;
       return this._encodeFrames(remaining);
     }
@@ -12197,7 +12255,7 @@
     }
     return tfdt;
   }
-  function extractTfdt(data) {
+  function extractTfdt(data, trackId) {
     const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
     const len = data.byteLength;
     const eachBox = (from, to, visit) => {
@@ -12210,34 +12268,34 @@
       }
     };
     let tfdt = null;
-    let trafCount = 0;
-    const trackIds = /* @__PURE__ */ new Set();
+    let found = false;
     eachBox(0, len, (type, start2, end) => {
       if (type !== 1836019558) return;
       eachBox(start2, end, (childType, childStart, childEnd) => {
-        if (childType !== 1953653094) return;
-        const isFirstTraf = ++trafCount === 1;
-        let trackId = null;
+        if (childType !== 1953653094 || found) return;
+        let trafTrackId = null;
+        let trafTfdt = null;
         eachBox(childStart, childEnd, (boxType, boxStart, boxEnd) => {
           if (boxType === 1952868452 && boxStart + 8 <= boxEnd) {
-            trackId = view.getUint32(boxStart + 4);
+            trafTrackId = view.getUint32(boxStart + 4);
           }
-          if (boxType !== 1952867444 || !isFirstTraf) return;
+          if (boxType !== 1952867444) return;
           const version = data[boxStart];
           if (version === 1 && boxStart + 12 <= boxEnd) {
             const hi = view.getUint32(boxStart + 4);
             const lo = view.getUint32(boxStart + 8);
             const value = hi * 4294967296 + lo;
-            tfdt = Number.isSafeInteger(value) ? value : null;
+            trafTfdt = Number.isSafeInteger(value) ? value : null;
           } else if (version === 0 && boxStart + 8 <= boxEnd) {
-            tfdt = view.getUint32(boxStart + 4);
+            trafTfdt = view.getUint32(boxStart + 4);
           }
         });
-        trackIds.add(trackId);
+        if (trafTrackId !== trackId) return;
+        found = true;
+        tfdt = trafTfdt;
       });
     });
-    const oneTrack = trafCount === 1 || trackIds.size === 1 && !trackIds.has(null);
-    return oneTrack ? tfdt : null;
+    return tfdt;
   }
 
   // packages/core/src/transcode-worker.ts

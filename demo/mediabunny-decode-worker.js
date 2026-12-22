@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  // packages/core/dist/chunk-M6WO4WIK.js
+  // packages/core/dist/chunk-UBSLOGNP.js
   var FIELDS = [
     "y",
     "cb",
@@ -119,23 +119,28 @@
       try {
         const ret = this._api.getFrame(this._dec, index, framePtr);
         if (ret !== 0) return null;
-        return this._readFrameFromPtr(framePtr);
+        return this._readFrameFromPtr(framePtr, false);
       } finally {
         m._free(framePtr);
       }
     }
-    _extractDrainedFrame(index) {
+    _extractDrainedFrame(index, packed) {
       const m = this._m;
       const framePtr = m._malloc(this._layout.size);
       try {
         const ret = this._api.getDrainedFrame(this._dec, index, framePtr);
         if (ret !== 0) return null;
-        return this._readFrameFromPtr(framePtr);
+        return this._readFrameFromPtr(framePtr, packed);
       } finally {
         m._free(framePtr);
       }
     }
-    _readFrameFromPtr(framePtr) {
+    /**
+     * With `packed`, an 8-bit picture comes out as consecutive Uint8Array views
+     * of one I420 buffer, which toI420() hands to the encoder as it is (#440).
+     * Without it, or above 8 bits, the planes are Uint16Array.
+     */
+    _readFrameFromPtr(framePtr, packed) {
       const m = this._m;
       const at = this._layout.offset;
       const yPtr = m.getValue(framePtr + at.y, "*");
@@ -151,6 +156,15 @@
       const poc = m.getValue(framePtr + at.poc, "i32");
       const cvsId = m.getValue(framePtr + at.cvs_id, "i32");
       const bps = m.getValue(framePtr + at.bytes_per_sample, "i32");
+      if (packed && bps === 1) {
+        const ySize = width * height;
+        const cSize = cw * ch;
+        const i420 = new Uint8Array(ySize + cSize * 2);
+        const y2 = copyBytePlane(m.HEAPU8, yPtr, width, height, strideY, i420.subarray(0, ySize));
+        const cb2 = copyBytePlane(m.HEAPU8, cbPtr, cw, ch, strideC, i420.subarray(ySize, ySize + cSize));
+        const cr2 = copyBytePlane(m.HEAPU8, crPtr, cw, ch, strideC, i420.subarray(ySize + cSize));
+        return { y: y2, cb: cb2, cr: cr2, width, height, chromaWidth: cw, chromaHeight: ch, bitDepth: bd, poc, cvsId };
+      }
       const y = copyPlane(m, yPtr, width, height, strideY, bps);
       const cb = copyPlane(m, cbPtr, cw, ch, strideC, bps);
       const cr = copyPlane(m, crPtr, cw, ch, strideC, bps);
@@ -201,6 +215,16 @@
      * a picture before it has been bumped out. See docs/memory-envelope.md.
      */
     drain() {
+      return this._drain(false);
+    }
+    /**
+     * drain(), with 8-bit planes left as Uint8Array (see DecodedFrame).
+     * @internal Public as drain() at the next major of @hevcjs/core, see #444.
+     */
+    drainDecoded() {
+      return this._drain(true);
+    }
+    _drain(packed) {
       const m = this._m;
       const countPtr = m._malloc(4);
       try {
@@ -209,7 +233,7 @@
         const count = m.getValue(countPtr, "i32");
         const frames = [];
         for (let i = 0; i < count; i++) {
-          const frame = this._extractDrainedFrame(i);
+          const frame = this._extractDrainedFrame(i, packed);
           if (frame) frames.push(frame);
         }
         return frames;
@@ -222,6 +246,16 @@
      * Returns all buffered frames in display order.
      */
     flush() {
+      return this._flush(false);
+    }
+    /**
+     * flush(), with 8-bit planes left as Uint8Array (see DecodedFrame).
+     * @internal Public as flush() at the next major of @hevcjs/core, see #444.
+     */
+    flushDecoded() {
+      return this._flush(true);
+    }
+    _flush(packed) {
       const ret = this._api.flush(this._dec);
       if (ret !== 0) return [];
       const m = this._m;
@@ -233,7 +267,7 @@
           for (let i = 0; ; i++) {
             const r = this._api.getDrainedFrame(this._dec, i, framePtr);
             if (r !== 0) break;
-            frames.push(this._readFrameFromPtr(framePtr));
+            frames.push(this._readFrameFromPtr(framePtr, packed));
           }
         } finally {
           m._free(framePtr);
@@ -282,6 +316,12 @@
       }
     }
   };
+  function copyBytePlane(heap, ptr, width, height, stride, out) {
+    for (let y = 0; y < height; y++) {
+      out.set(heap.subarray(ptr + y * stride, ptr + y * stride + width), y * width);
+    }
+    return out;
+  }
   function copyPlane(m, ptr, width, height, stride, bytesPerSample) {
     const out = new Uint16Array(width * height);
     const heap = bytesPerSample === 1 ? m.HEAPU8 : m.HEAPU16;
