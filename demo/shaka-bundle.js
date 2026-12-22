@@ -12214,6 +12214,7 @@ var HevcShaka = (() => {
     const frameByUs = /* @__PURE__ */ new Map();
     frames.forEach((f, j) => frameByUs.set(ptsToUs(f.pts, timescale), j));
     const frameOf = chunks.map((c) => frameByUs.get(c.timestamp));
+    const firstKept = frameOf.findIndex((j) => j !== void 0);
     const samples = chunks.map((c, k) => {
       const j = frameOf[k];
       let duration;
@@ -12222,7 +12223,8 @@ var HevcShaka = (() => {
       } else {
         let next;
         for (let n = k + 1; n < chunks.length && next === void 0; n++) next = frameOf[n];
-        duration = closeDuration(frames[j], next !== void 0 ? frames[next].pts : successorOfLast);
+        const start2 = k === firstKept ? { ...frames[j], pts: frames[0].pts } : frames[j];
+        duration = closeDuration(start2, next !== void 0 ? frames[next].pts : successorOfLast);
       }
       return { data: c.data, duration, isKeyframe: c.isKeyframe, compositionTimeOffset: 0 };
     });
