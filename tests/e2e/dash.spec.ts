@@ -150,6 +150,29 @@ test.describe('DASH Player — forceTranscode', () => {
       assertNoWasmCrash(errors);
     });
   }
+
+  // #391: safeAssetUrl() maps 'off' to undefined, so the page used to fall back
+  // to the default worker and the transcode never left it.
+  test('?workerUrl=off — transcodes on the main thread', async ({ page }) => {
+    const errors = collectConsoleErrors(page);
+    await loadDemoPage(page, 'dash.html?workerUrl=off');
+    await enableForceTranscode(page);
+    await loadPreset(page, '720p (10s)');
+
+    await page.waitForFunction(
+      () => {
+        const v = document.querySelector<HTMLVideoElement>('#player');
+        return !!(v && v.currentTime > 0.5 && !v.paused);
+      },
+      { timeout: 45_000 },
+    );
+
+    const log = await getLog(page);
+    expect(log).toContain('workerUrl = (none — main thread)');
+    expect(log).toContain('installing WASM transcoder');
+    expect(log).not.toContain('Worker transcoder ready');
+    assertNoWasmCrash(errors);
+  });
 });
 
 test.describe('DASH Player — cross-origin asset loading', () => {
