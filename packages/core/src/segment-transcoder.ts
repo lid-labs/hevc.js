@@ -17,7 +17,7 @@ import type { EncodedChunk } from "./h264-encoder.js";
 import { FMP4Muxer } from "./fmp4-muxer.js";
 import type { MuxerAudioConfig } from "./fmp4-muxer.js";
 import { publishSegmentStat } from "./perf-bus.js";
-import type { HEVCFrame, SuppressedPicture } from "./types.js";
+import type { DecodedFrame, HEVCFrame, SuppressedPicture } from "./types.js";
 import type { DecoderOptions } from "./types.js";
 
 export interface SegmentTranscoderConfig {
@@ -325,7 +325,7 @@ export class SegmentTranscoder {
     let decodeMs = 0;
     let encodeMs = 0;
 
-    const encodeDrained = (frames: HEVCFrame[]) => {
+    const encodeDrained = (frames: DecodedFrame[]) => {
       if (frames.length === 0) return;
       if (frameCount === 0) {
         // Encoder setup on the first frames of the segment (recreated on a
@@ -351,7 +351,7 @@ export class SegmentTranscoder {
       // its POC surfaces. Read it before the drain: the frames released here
       // may display after it, and would otherwise take its slot.
       ptsAssigner.noteSuppressed(this._decoder.takeSuppressedPictures());
-      const frames = this._decoder.drain();
+      const frames = this._decoder.drainDecoded();
       const tDrainEnd = performance.now();
       decodeMs += tDrainEnd - tFeed0;
       encodeDrained(frames);
@@ -363,7 +363,7 @@ export class SegmentTranscoder {
     // emitted while transcoding the next segment and take its timestamps.
     // Muxing is per segment, so each one must carry its own frames.
     const tSegFlush = performance.now();
-    const tail = this._decoder.flush();
+    const tail = this._decoder.flushDecoded();
     decodeMs += performance.now() - tSegFlush;
     const tTailEncode = performance.now();
     encodeDrained(tail);
@@ -581,7 +581,7 @@ export class SegmentTranscoder {
     let encodedCount = 0;
     let pending: TimedFrame[] = [];
 
-    const ingest = async (frames: HEVCFrame[]) => {
+    const ingest = async (frames: DecodedFrame[]) => {
       if (frames.length === 0) return;
       if (frameCount === 0) {
         frameW = frames[0]!.width;
@@ -610,7 +610,7 @@ export class SegmentTranscoder {
       this._decoder.feed(toAnnexB(sample.nalUnits));
       // Read before the drain — see the sequential path
       ptsAssigner.noteSuppressed(this._decoder.takeSuppressedPictures());
-      const frames = this._decoder.drain();
+      const frames = this._decoder.drainDecoded();
       const tDrainEnd = performance.now();
       decodeMs += tDrainEnd - tFeed0;
       await ingest(frames);
@@ -620,7 +620,7 @@ export class SegmentTranscoder {
     // Segment boundary: empty the reorder buffer, so pictures drain() has not
     // released yet do not spill into the next segment and take its timestamps.
     const tSegFlush = performance.now();
-    const tail = this._decoder.flush();
+    const tail = this._decoder.flushDecoded();
     decodeMs += performance.now() - tSegFlush;
 
     const tTail0 = performance.now();
@@ -671,7 +671,7 @@ export class SegmentTranscoder {
   async flush(): Promise<Uint8Array | null> {
     if (!this._decoder) return null;
 
-    const remaining = this._decoder.flush();
+    const remaining = this._decoder.flushDecoded();
     if (remaining.length === 0) return null;
 
     return this._encodeFrames(remaining);
@@ -764,7 +764,7 @@ export class SegmentTranscoder {
     }
   }
 
-  private async _encodeFrames(frames: HEVCFrame[]): Promise<Uint8Array | null> {
+  private async _encodeFrames(frames: DecodedFrame[]): Promise<Uint8Array | null> {
     if (!this._encoder || frames.length === 0) return null;
 
     const chunks: EncodedChunk[] = [];
@@ -870,7 +870,7 @@ function closeDuration(ts: AssignedTimestamp, successor: number | null | undefin
 
 /** A decoded frame paired with the sample timestamp it was assigned. */
 interface TimedFrame {
-  frame: HEVCFrame;
+  frame: DecodedFrame;
   pts: number;
   /** The slot's own duration, for when the next frame's PTS is not known yet. */
   nominalDuration: number;

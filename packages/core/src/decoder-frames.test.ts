@@ -77,29 +77,39 @@ function fakeModule(picture: Picture, layout: Record<string, number> = WASM32_LA
   const chromaWidth = picture.chroma.rows[0]!.length;
   const chromaHeight = picture.chroma.rows.length;
 
+  const writeFrame = (framePtr: number) => {
+    // Written where this module says the fields are, not where the reader
+    // might assume: that is what the shuffled-layout case below checks.
+    view.setUint32(framePtr + layout.y!, yPtr, true);
+    view.setUint32(framePtr + layout.cb!, cbPtr, true);
+    view.setUint32(framePtr + layout.cr!, crPtr, true);
+    view.setInt32(framePtr + layout.width!, width, true);
+    view.setInt32(framePtr + layout.height!, height, true);
+    view.setInt32(framePtr + layout.stride_y!, picture.luma.stride, true);
+    view.setInt32(framePtr + layout.stride_c!, picture.chroma.stride, true);
+    view.setInt32(framePtr + layout.chroma_width!, chromaWidth, true);
+    view.setInt32(framePtr + layout.chroma_height!, chromaHeight, true);
+    view.setInt32(framePtr + layout.bit_depth!, picture.bitDepth, true);
+    view.setInt32(framePtr + layout.poc!, 7, true);
+    view.setInt32(framePtr + layout.cvs_id!, 3, true);
+    view.setInt32(framePtr + layout.bytes_per_sample!, picture.bytesPerSample, true);
+    return 0;
+  };
+
   const api: Record<string, (...args: number[]) => number | string> = {
     hevc_decoder_create: () => 1,
     hevc_decoder_destroy: () => 0,
     hevc_decoder_decode: () => 0,
     hevc_decoder_get_frame_count: () => 1,
-    hevc_decoder_get_frame: (_dec: number, _index: number, framePtr: number) => {
-      // Written where this module says the fields are, not where the reader
-      // might assume: that is what the shuffled-layout case below checks.
-      view.setUint32(framePtr + layout.y!, yPtr, true);
-      view.setUint32(framePtr + layout.cb!, cbPtr, true);
-      view.setUint32(framePtr + layout.cr!, crPtr, true);
-      view.setInt32(framePtr + layout.width!, width, true);
-      view.setInt32(framePtr + layout.height!, height, true);
-      view.setInt32(framePtr + layout.stride_y!, picture.luma.stride, true);
-      view.setInt32(framePtr + layout.stride_c!, picture.chroma.stride, true);
-      view.setInt32(framePtr + layout.chroma_width!, chromaWidth, true);
-      view.setInt32(framePtr + layout.chroma_height!, chromaHeight, true);
-      view.setInt32(framePtr + layout.bit_depth!, picture.bitDepth, true);
-      view.setInt32(framePtr + layout.poc!, 7, true);
-      view.setInt32(framePtr + layout.cvs_id!, 3, true);
-      view.setInt32(framePtr + layout.bytes_per_sample!, picture.bytesPerSample, true);
+    hevc_decoder_get_frame: (_dec: number, _index: number, framePtr: number) => writeFrame(framePtr),
+    // drain() and flush() hand out the same single picture, at index 0.
+    hevc_decoder_drain: (_dec: number, countPtr: number) => {
+      view.setInt32(countPtr, 1, true);
       return 0;
     },
+    hevc_decoder_flush: () => 0,
+    hevc_decoder_get_drained_frame: (_dec: number, index: number, framePtr: number) =>
+      index === 0 ? writeFrame(framePtr) : -1,
     hevc_frame_layout: () =>
       Object.entries(layout).map(([name, offset]) => `${name}:${offset}`).join(","),
     hevc_decoder_get_info: (_dec: number, infoPtr: number) => {
@@ -131,6 +141,22 @@ async function decodeOnePicture(picture: Picture, layout?: Record<string, number
   const decoder = await HEVCDecoder.create();
   try {
     const { frames } = decoder.decode(new Uint8Array([0, 0, 0, 1]));
+    expect(frames).toHaveLength(1);
+    return frames[0]!;
+  } finally {
+    decoder.destroy();
+  }
+}
+
+type Read = "decode" | "drain" | "flush" | "drainDecoded" | "flushDecoded";
+
+/** One picture through the given entry point of the wrapper. */
+async function readOnePicture(picture: Picture, read: Read) {
+  (globalThis as Record<string, unknown>).HEVCDecoderModule = () =>
+    Promise.resolve(fakeModule(picture));
+  const decoder = await HEVCDecoder.create();
+  try {
+    const frames = read === "decode" ? decoder.decode(new Uint8Array([0, 0, 0, 1])).frames : decoder[read]();
     expect(frames).toHaveLength(1);
     return frames[0]!;
   } finally {
@@ -217,4 +243,55 @@ describe("HEVCDecoder frame export", () => {
     expect(frame.poc).toBe(7);
     expect(frame.cvsId).toBe(3);
   });
+});
+
+describe("HEVCDecoder internal planes (#440)", () => {
+  const eightBit: Picture = {
+    luma: { rows: [[16, 200, 255], [0, 128, 17]], stride: 5 },
+    chroma: { rows: [[64, 192]], stride: 3 },
+    bitDepth: 8,
+    bytesPerSample: 1,
+    lumaByteSkew: 1,
+  };
+
+  for (const read of ["drainDecoded", "flushDecoded"] as const) {
+    it(`${read}() packs an 8-bit picture as consecutive views of one I420 buffer`, async () => {
+      const frame = await readOnePicture(eightBit, read);
+
+      expect(frame.y).toBeInstanceOf(Uint8Array);
+      expect([...frame.y]).toEqual([16, 200, 255, 0, 128, 17]);
+      expect([...frame.cb]).toEqual([64, 192]);
+      expect([...frame.cr]).toEqual([64, 192]);
+      // One buffer, Y then Cb then Cr: what toI420() hands over without a copy.
+      expect(frame.cb.buffer).toBe(frame.y.buffer);
+      expect(frame.cr.buffer).toBe(frame.y.buffer);
+      expect([...new Uint8Array(frame.y.buffer)]).toEqual([16, 200, 255, 0, 128, 17, 64, 192, 64, 192]);
+      expect(frame.poc).toBe(7);
+      expect(frame.cvsId).toBe(3);
+    });
+  }
+
+  it("drainDecoded() keeps a 10-bit picture in Uint16Array planes", async () => {
+    const frame = await readOnePicture({
+      luma: { rows: [[1023, 512, 3], [64, 900, 0]], stride: 4 },
+      chroma: { rows: [[1000, 1]], stride: 2 },
+      bitDepth: 10,
+      bytesPerSample: 2,
+    }, "drainDecoded");
+
+    expect(frame.y).toBeInstanceOf(Uint16Array);
+    expect([...frame.y]).toEqual([1023, 512, 3, 64, 900, 0]);
+    expect([...frame.cb]).toEqual([1000, 1]);
+  });
+
+  for (const read of ["decode", "drain", "flush"] as const) {
+    it(`public ${read}() still widens an 8-bit picture to Uint16Array`, async () => {
+      const frame = await readOnePicture(eightBit, read);
+
+      expect(frame.y).toBeInstanceOf(Uint16Array);
+      expect(frame.cb).toBeInstanceOf(Uint16Array);
+      expect(frame.cr).toBeInstanceOf(Uint16Array);
+      expect([...frame.y]).toEqual([16, 200, 255, 0, 128, 17]);
+    });
+  }
 });

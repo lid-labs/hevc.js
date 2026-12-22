@@ -1,4 +1,4 @@
-import type { HEVCFrame, HEVCStreamInfo, DecodeResult, DecoderOptions, SuppressedPicture } from "./types.js";
+import type { DecodedFrame, HEVCFrame, HEVCStreamInfo, DecodeResult, DecoderOptions, SuppressedPicture } from "./types.js";
 import { parseFrameLayout, type FrameLayout } from "./frame-layout.js";
 
 /**
@@ -136,25 +136,30 @@ export class HEVCDecoder {
     try {
       const ret = this._api.getFrame(this._dec, index, framePtr);
       if (ret !== 0) return null;
-      return this._readFrameFromPtr(framePtr);
+      return this._readFrameFromPtr(framePtr, false) as HEVCFrame;
     } finally {
       m._free(framePtr);
     }
   }
 
-  private _extractDrainedFrame(index: number): HEVCFrame | null {
+  private _extractDrainedFrame(index: number, packed: boolean): DecodedFrame | null {
     const m = this._m;
     const framePtr = m._malloc(this._layout.size);
     try {
       const ret = this._api.getDrainedFrame(this._dec, index, framePtr);
       if (ret !== 0) return null;
-      return this._readFrameFromPtr(framePtr);
+      return this._readFrameFromPtr(framePtr, packed);
     } finally {
       m._free(framePtr);
     }
   }
 
-  private _readFrameFromPtr(framePtr: number): HEVCFrame {
+  /**
+   * With `packed`, an 8-bit picture comes out as consecutive Uint8Array views
+   * of one I420 buffer, which toI420() hands to the encoder as it is (#440).
+   * Without it, or above 8 bits, the planes are Uint16Array.
+   */
+  private _readFrameFromPtr(framePtr: number, packed: boolean): DecodedFrame {
     const m = this._m;
     const at = this._layout.offset;
     const yPtr    = m.getValue(framePtr + at.y, "*");
@@ -171,6 +176,16 @@ export class HEVCDecoder {
     const cvsId   = m.getValue(framePtr + at.cvs_id, "i32");
 
     const bps     = m.getValue(framePtr + at.bytes_per_sample, "i32");
+
+    if (packed && bps === 1) {
+      const ySize = width * height;
+      const cSize = cw * ch;
+      const i420 = new Uint8Array(ySize + cSize * 2);
+      const y  = copyBytePlane(m.HEAPU8, yPtr, width, height, strideY, i420.subarray(0, ySize));
+      const cb = copyBytePlane(m.HEAPU8, cbPtr, cw, ch, strideC, i420.subarray(ySize, ySize + cSize));
+      const cr = copyBytePlane(m.HEAPU8, crPtr, cw, ch, strideC, i420.subarray(ySize + cSize));
+      return { y, cb, cr, width, height, chromaWidth: cw, chromaHeight: ch, bitDepth: bd, poc, cvsId };
+    }
 
     const y  = copyPlane(m, yPtr, width, height, strideY, bps);
     const cb = copyPlane(m, cbPtr, cw, ch, strideC, bps);
@@ -227,15 +242,28 @@ export class HEVCDecoder {
    * a picture before it has been bumped out. See docs/memory-envelope.md.
    */
   drain(): HEVCFrame[] {
+    // Unpacked: every plane is a Uint16Array, as HEVCFrame says.
+    return this._drain(false) as HEVCFrame[];
+  }
+
+  /**
+   * drain(), with 8-bit planes left as Uint8Array (see DecodedFrame).
+   * @internal Public as drain() at the next major of @hevcjs/core, see #444.
+   */
+  drainDecoded(): DecodedFrame[] {
+    return this._drain(true);
+  }
+
+  private _drain(packed: boolean): DecodedFrame[] {
     const m = this._m;
     const countPtr = m._malloc(4);
     try {
       const ret = this._api.drain(this._dec, countPtr);
       if (ret !== 0) return [];
       const count = m.getValue(countPtr, "i32");
-      const frames: HEVCFrame[] = [];
+      const frames: DecodedFrame[] = [];
       for (let i = 0; i < count; i++) {
-        const frame = this._extractDrainedFrame(i);
+        const frame = this._extractDrainedFrame(i, packed);
         if (frame) frames.push(frame);
       }
       return frames;
@@ -249,6 +277,19 @@ export class HEVCDecoder {
    * Returns all buffered frames in display order.
    */
   flush(): HEVCFrame[] {
+    // Unpacked: every plane is a Uint16Array, as HEVCFrame says.
+    return this._flush(false) as HEVCFrame[];
+  }
+
+  /**
+   * flush(), with 8-bit planes left as Uint8Array (see DecodedFrame).
+   * @internal Public as flush() at the next major of @hevcjs/core, see #444.
+   */
+  flushDecoded(): DecodedFrame[] {
+    return this._flush(true);
+  }
+
+  private _flush(packed: boolean): DecodedFrame[] {
     const ret = this._api.flush(this._dec);
     if (ret !== 0) return [];
     // After flush, drained frames are available via getDrainedFrame
@@ -257,13 +298,13 @@ export class HEVCDecoder {
     try {
       // flush() already populates the drained list, read the count
       // by checking how many frames are available
-      const frames: HEVCFrame[] = [];
+      const frames: DecodedFrame[] = [];
       const framePtr = m._malloc(this._layout.size);
       try {
         for (let i = 0; ; i++) {
           const r = this._api.getDrainedFrame(this._dec, i, framePtr);
           if (r !== 0) break;
-          frames.push(this._readFrameFromPtr(framePtr));
+          frames.push(this._readFrameFromPtr(framePtr, packed));
         }
       } finally {
         m._free(framePtr);
@@ -322,6 +363,15 @@ export class HEVCDecoder {
  * pictures are stored one byte per sample (bytesPerSample 1): set() widens each
  * byte into the Uint16Array.
  */
+/** Copy an 8-bit plane out of the WASM heap into `out`, one row at a time. */
+function copyBytePlane(heap: Uint8Array, ptr: number, width: number, height: number, stride: number,
+                       out: Uint8Array): Uint8Array {
+  for (let y = 0; y < height; y++) {
+    out.set(heap.subarray(ptr + y * stride, ptr + y * stride + width), y * width);
+  }
+  return out;
+}
+
 function copyPlane(m: EmscriptenModule, ptr: number, width: number, height: number, stride: number,
                    bytesPerSample: number): Uint16Array {
   const out = new Uint16Array(width * height);

@@ -27,6 +27,18 @@ export interface HEVCFrame {
 }
 
 /**
+ * An `HEVCFrame` whose planes keep the decoder's storage: `Uint8Array` for an
+ * 8-bit picture, `Uint16Array` above. Used by the transcode path only, which
+ * skips widening 8-bit samples to 16 bits and back (#440). Internal until the
+ * next major of @hevcjs/core makes it the public `HEVCFrame`, see #444.
+ */
+export interface DecodedFrame extends Omit<HEVCFrame, "y" | "cb" | "cr"> {
+  y: Uint8Array | Uint16Array;
+  cb: Uint8Array | Uint16Array;
+  cr: Uint8Array | Uint16Array;
+}
+
+/**
  * A decoded picture that is never output: PicOutputFlag = 0 (§C.3.1, §8.1),
  * or emptied from the DPB without output by a new sequence (§C.5.2.2).
  * Ordered the way output pictures are.
