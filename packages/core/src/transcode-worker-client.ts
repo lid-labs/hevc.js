@@ -17,6 +17,7 @@ type PerfEnvelope = {
   segDurMs: number;
   width: number;
   height: number;
+  droppedFrames: number;
 };
 
 export interface TranscodeWorkerClientConfig extends SegmentTranscoderConfig {
@@ -165,6 +166,7 @@ export class TranscodeWorkerClient {
                 frames: perf.frames,
                 width: perf.width,
                 height: perf.height,
+                droppedFrames: perf.droppedFrames,
               });
             }
           }
@@ -270,6 +272,7 @@ export class TranscodeWorkerClient {
               frames: perf.frames,
               width: perf.width,
               height: perf.height,
+              droppedFrames: perf.droppedFrames,
             });
           }
         }

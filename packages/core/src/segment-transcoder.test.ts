@@ -452,7 +452,15 @@ describe("SegmentTranscoder.processMediaSegment decode/encode interleaving", () 
     }
   }
 
-  const setup = (sampleCount: number, suppressed: Set<number> = new Set()) => {
+  /**
+   * @param dropped Display slots whose frame the encoder returns no chunk
+   *   for, as Chrome's VideoToolbox encoder does in realtime mode (#442).
+   */
+  const setup = (
+    sampleCount: number,
+    suppressed: Set<number> = new Set(),
+    dropped: Set<number> = new Set(),
+  ) => {
     const t = new SegmentTranscoder();
     const decoder = new FakeDecoder(suppressed);
     const encoded: { timestampUs: number; keyFrame: boolean }[] = [];
@@ -479,13 +487,18 @@ describe("SegmentTranscoder.processMediaSegment decode/encode interleaving", () 
       },
     };
 
-    // Encoder stub: emits one chunk per encoded frame, like a real
-    // VideoEncoder, so the muxing and batch-emit steps actually run.
+    // Encoder stub: emits one chunk per encoded frame, carrying the frame's
+    // timestamp like a real VideoEncoder, so the muxing and batch-emit steps
+    // actually run. Slots in `dropped` come back with no chunk.
     let onChunkCb: ((c: unknown) => void) | null = null;
+    const slotOfUs = new Map(samples.map((s, i) => [Math.round((s.pts / 90000) * 1_000_000), i]));
     (t as any)._encoder = {
       encode(_f: unknown, timestampUs: number, keyFrame: boolean) {
         encoded.push({ timestampUs, keyFrame });
-        onChunkCb?.({ data: new Uint8Array([0]), duration: 40000, isKeyframe: keyFrame });
+        if (dropped.has(slotOfUs.get(timestampUs)!)) return;
+        onChunkCb?.({
+          data: new Uint8Array([0]), timestamp: timestampUs, duration: 40000, isKeyframe: keyFrame,
+        });
       },
       flush: async () => {},
       close: () => {},
@@ -693,6 +706,51 @@ describe("SegmentTranscoder.processMediaSegment decode/encode interleaving", () 
     await t.processMediaSegment(new Uint8Array(8));
 
     expect(muxed[0]!.baseTime).toBe(3600);
+  });
+
+  /**
+   * #442: the encoder returns fewer chunks than frames, with no error. Pairing
+   * chunks with durations by index would give every chunk after the drop the
+   * previous frame's slot and end the segment one frame short.
+   */
+  it("holds the previous picture over a frame the encoder dropped", async () => {
+    const { t, muxed } = setup(10, new Set(), new Set([5]));
+
+    await t.processMediaSegment(new Uint8Array(8));
+
+    const durations = muxed[0]!.samples.map((s) => s.duration);
+    expect(durations).toHaveLength(9);
+    // Slot 5 has no chunk, so the frame in slot 4 holds the screen across it
+    expect(durations[4]).toBe(7200);
+    expect(durations.filter((d) => d === 3600)).toHaveLength(8);
+    expect(durations.reduce((a, b) => a + b, 0)).toBe(36000);
+    expect(t.lastPerfStats!.droppedFrames).toBe(1);
+  });
+
+  it("keeps the segment length when the encoder drops the last frames", async () => {
+    const { t, muxed } = setup(10, new Set(), new Set([8, 9]));
+
+    await t.processMediaSegment(new Uint8Array(8));
+
+    const durations = muxed[0]!.samples.map((s) => s.duration);
+    expect(durations).toHaveLength(8);
+    expect(durations[7]).toBe(3 * 3600);
+    expect(durations.reduce((a, b) => a + b, 0)).toBe(36000);
+    expect(t.lastPerfStats!.droppedFrames).toBe(2);
+  });
+
+  it("holds the previous picture on the streaming path too, across a batch boundary", async () => {
+    // BATCH_SIZE is 30: slot 29 ends the first batch, slot 40 sits in the second.
+    const { t, muxed } = setup(70, new Set(), new Set([29, 40]));
+
+    await t.processMediaSegmentStreaming(new Uint8Array(8), () => {});
+
+    const durations = muxed.flatMap((m) => m.samples.map((s) => s.duration));
+    expect(durations).toHaveLength(68);
+    // Slot 28 is the first batch's last chunk: it runs to slot 30, the next batch
+    expect(muxed[0]!.samples.map((s) => s.duration)[28]).toBe(7200);
+    expect(durations.reduce((a, b) => a + b, 0)).toBe(70 * 3600);
+    expect(t.lastPerfStats!.droppedFrames).toBe(2);
   });
   /* eslint-enable @typescript-eslint/no-explicit-any */
 });

@@ -260,6 +260,8 @@ export class SegmentTranscoder {
     segDurMs: number;
     width: number;
     height: number;
+    /** Frames the H.264 encoder returned no chunk for (#442). */
+    droppedFrames: number;
   } | null = null;
 
   async processMediaSegment(data: Uint8Array): Promise<Uint8Array | null> {
@@ -339,8 +341,7 @@ export class SegmentTranscoder {
         const i = frameCount++;
         const ts = ptsAssigner.next(frame) ?? this._extrapolate(segmentBaseTime, i);
         assigned.push(ts);
-        this._encoder!.encode(
-          frame, Math.round((ts.pts / this._timescale) * 1_000_000), i === 0);
+        this._encoder!.encode(frame, ptsToUs(ts.pts, this._timescale), i === 0);
       }
     };
 
@@ -408,18 +409,9 @@ export class SegmentTranscoder {
     // Durations span the assigned timestamps, not the sample list: a frame
     // that precedes a suppressed picture holds the screen for that slot too —
     // including the last frame, when the suppressed picture ended the segment.
-    const segmentEnd = ptsAssigner.segmentEnd();
-    const durations = assigned.map((ts, i) =>
-      closeDuration(ts, i + 1 < assigned.length ? assigned[i + 1]!.pts : segmentEnd));
-
-    const muxerSamples = chunks.map((c, i) => ({
-      data: c.data,
-      duration: i < durations.length
-        ? durations[i]!
-        : Math.round(c.duration * this._timescale / 1_000_000),
-      isKeyframe: c.isKeyframe,
-      compositionTimeOffset: 0,
-    }));
+    const { samples: muxerSamples, dropped: droppedFrames } = pairChunksWithFrames(
+      chunks, assigned, ptsAssigner.segmentEnd(), this._timescale);
+    if (droppedFrames > 0) warnDroppedFrames(droppedFrames, assigned.length);
 
     // The first output frame's timestamp is the segment's base decode time
     const muxBaseTime = assigned.length > 0 ? assigned[0]!.pts : segmentBaseTime;
@@ -456,6 +448,7 @@ export class SegmentTranscoder {
       segDurMs,
       width: frameW,
       height: frameH,
+      droppedFrames,
     };
 
     const totalMs = demuxMs + decodeMs + encodeMs;
@@ -470,6 +463,7 @@ export class SegmentTranscoder {
         frames: frameCount,
         width: frameW,
         height: frameH,
+        droppedFrames,
       });
     }
 
@@ -521,8 +515,7 @@ export class SegmentTranscoder {
 
       for (let i = 0; i < batch.length; i++) {
         const { frame, pts } = batch[i]!;
-        this._encoder!.encode(
-          frame, Math.round((pts / this._timescale) * 1_000_000), batchStart + i === 0);
+        this._encoder!.encode(frame, ptsToUs(pts, this._timescale), batchStart + i === 0);
       }
 
       await this._encoder!.flush();
@@ -543,25 +536,13 @@ export class SegmentTranscoder {
       // Each batch is muxed on the timestamp of its own first frame
       const batchBaseTime = batch[0]!.pts;
 
-      const muxerSamples = batchChunks.map((c, i) => {
-        // The next frame's timestamp closes this one — including across the
-        // batch boundary, which is why a full batch is held back until the
-        // frame after it is decoded. The segment's very last frame has no
-        // successor and runs to the end of the segment instead.
-        const timed = batch[i];
-        const successor = i + 1 < batch.length
-          ? batch[i + 1]!.pts
-          : nextPts ?? ptsAssigner.segmentEnd();
-        const duration = timed
-          ? closeDuration(timed, successor)
-          : Math.round(c.duration * this._timescale / 1_000_000);
-        return {
-          data: c.data,
-          duration,
-          isKeyframe: c.isKeyframe,
-          compositionTimeOffset: 0,
-        };
-      });
+      // The next frame's timestamp closes each one — including across the
+      // batch boundary, which is why a full batch is held back until the
+      // frame after it is decoded. The segment's very last frame has no
+      // successor and runs to the end of the segment instead.
+      const { samples: muxerSamples, dropped } = pairChunksWithFrames(
+        batchChunks, batch, nextPts ?? ptsAssigner.segmentEnd(), this._timescale);
+      droppedFrames += dropped;
 
       const mediaSegment = this._muxer.muxSegment(muxerSamples, batchBaseTime);
       await onChunk(mediaSegment, !initEmitted ? this._initResult : null);
@@ -579,6 +560,7 @@ export class SegmentTranscoder {
     let frameH = 0;
     let frameCount = 0;
     let encodedCount = 0;
+    let droppedFrames = 0;
     let pending: TimedFrame[] = [];
 
     const ingest = async (frames: DecodedFrame[]) => {
@@ -633,6 +615,7 @@ export class SegmentTranscoder {
       pending = [];
     }
     encodeMs += performance.now() - tTail0;
+    if (droppedFrames > 0) warnDroppedFrames(droppedFrames, frameCount);
 
     // Publish one perf event per segment (not per batch) so compute-aware
     // ABR sees the same shape from streaming and non-streaming paths.
@@ -650,6 +633,7 @@ export class SegmentTranscoder {
       segDurMs,
       width: frameW,
       height: frameH,
+      droppedFrames,
     };
     const totalMs = demuxMs + decodeMs + encodeMs;
     if (totalMs > 0) {
@@ -660,6 +644,7 @@ export class SegmentTranscoder {
         frames: frameCount,
         width: frameW,
         height: frameH,
+        droppedFrames,
       });
     }
   }
@@ -866,6 +851,66 @@ function displaysBefore(a: SuppressedPicture, b: SuppressedPicture): boolean {
  */
 function closeDuration(ts: AssignedTimestamp, successor: number | null | undefined): number {
   return successor != null && successor > ts.pts ? successor - ts.pts : ts.nominalDuration;
+}
+
+/** Logs frames the encoder silently dropped from a segment. */
+function warnDroppedFrames(dropped: number, encoded: number): void {
+  log.warn(`H.264 encoder returned no chunk for ${dropped} of ${encoded} frames; the previous pictures were held in their place`);
+}
+
+/** The encoder timestamp (µs) of a frame at `pts` in `timescale` ticks. */
+function ptsToUs(pts: number, timescale: number): number {
+  return Math.round((pts / timescale) * 1_000_000);
+}
+
+/** One muxer sample built from an encoder chunk. */
+export interface PairedSample {
+  data: Uint8Array;
+  duration: number;
+  isKeyframe: boolean;
+  compositionTimeOffset: number;
+}
+
+/**
+ * Pairs H.264 chunks with the frames they were encoded from, by timestamp.
+ *
+ * An encoder may return fewer chunks than it was given frames, with no error:
+ * Chrome's VideoToolbox encoder does in realtime mode at tight bitrates
+ * (#442). Pairing by index would then hand every later chunk the duration of
+ * the frame before it and shorten the segment. Here a sample runs until the
+ * next chunk's frame, so a dropped frame extends the previous picture and the
+ * segment keeps its length.
+ *
+ * @param frames Timestamps of the frames encoded, in display order.
+ * @param successorOfLast Timestamp that closes the last frame (next frame or
+ *   segment end); its nominal duration is used when absent.
+ */
+export function pairChunksWithFrames(
+  chunks: EncodedChunk[],
+  frames: AssignedTimestamp[],
+  successorOfLast: number | null | undefined,
+  timescale: number,
+): { samples: PairedSample[]; dropped: number } {
+  const frameByUs = new Map<number, number>();
+  frames.forEach((f, j) => frameByUs.set(ptsToUs(f.pts, timescale), j));
+  const frameOf = chunks.map((c) => frameByUs.get(c.timestamp));
+
+  const samples = chunks.map((c, k) => {
+    const j = frameOf[k];
+    let duration: number;
+    if (j === undefined) {
+      // A timestamp the segment did not encode: keep the encoder's duration
+      duration = Math.round(c.duration * timescale / 1_000_000);
+    } else {
+      let next: number | undefined;
+      for (let n = k + 1; n < chunks.length && next === undefined; n++) next = frameOf[n];
+      duration = closeDuration(frames[j]!, next !== undefined ? frames[next]!.pts : successorOfLast);
+    }
+    return { data: c.data, duration, isKeyframe: c.isKeyframe, compositionTimeOffset: 0 };
+  });
+
+  const matched = new Set(frameOf.filter((j): j is number => j !== undefined)).size;
+  return { samples, dropped: frames.length - matched };
 }
 
 /** A decoded frame paired with the sample timestamp it was assigned. */
