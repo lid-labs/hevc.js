@@ -10789,7 +10789,7 @@ var HevcHls = (() => {
     if (pixels > 921600) return "avc1.64002a";
     return "avc1.640028";
   }
-  var LATENCY_MODES = ["realtime", "quality"];
+  var LATENCY_MODES = ["quality", "realtime"];
   var PROBE_WIDTH = 1280;
   var PROBE_HEIGHT = 720;
   var refusedLatencyModes = /* @__PURE__ */ new Set();
@@ -10877,7 +10877,7 @@ var HevcHls = (() => {
       this._latencyMode = chosen.latencyMode;
     }
     /**
-     * The latency mode this encoder actually got. `"quality"` means `"realtime"`
+     * The latency mode this encoder actually got. `"realtime"` means `"quality"`
      * was refused by the backend; output format is identical either way.
      */
     get latencyMode() {
