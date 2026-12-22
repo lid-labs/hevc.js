@@ -94,7 +94,7 @@ describe("H264Encoder.checkSupport", () => {
     expect(probe).toMatchObject({
       codec: "avc1.640028",
       hardwareAcceleration: "no-preference",
-      latencyMode: "realtime",
+      latencyMode: "quality",
       avc: { format: "avc" },
     });
 
@@ -102,10 +102,10 @@ describe("H264Encoder.checkSupport", () => {
     expect(fake.configured[fake.configured.length - 1]).toEqual(probe);
   });
 
-  it("accepts a backend that only takes quality, after realtime is refused", async () => {
-    const fake = fakeVideoEncoder(["realtime"]);
+  it("accepts a backend that only takes realtime, after quality is refused", async () => {
+    const fake = fakeVideoEncoder(["quality"]);
     expect(await H264Encoder.checkSupport()).toBe(true);
-    expect(fake.probed.map(c => c.latencyMode)).toEqual(["realtime", "quality"]);
+    expect(fake.probed.map(c => c.latencyMode)).toEqual(["quality", "realtime"]);
   });
 
   it("returns false when no latency mode is supported", async () => {
@@ -122,19 +122,21 @@ describe("H264Encoder.checkSupport", () => {
 });
 
 describe("H264Encoder constructor", () => {
-  it("configures realtime when the backend takes it", () => {
+  // #442: realtime drops frames silently on Chrome and Safari macOS at low
+  // bitrates, quality did not and was as fast, so quality comes first.
+  it("configures quality when the backend takes it", () => {
     const fake = fakeVideoEncoder();
     const encoder = new H264Encoder({ width: 1280, height: 720 });
-    expect(encoder.latencyMode).toBe("realtime");
+    expect(encoder.latencyMode).toBe("quality");
     expect(fake.configured).toHaveLength(1);
   });
 
-  it("falls back to quality instead of throwing when realtime is refused", () => {
-    const fake = fakeVideoEncoder(["realtime"]);
+  it("falls back to realtime instead of throwing when quality is refused", () => {
+    const fake = fakeVideoEncoder(["quality"]);
     const encoder = new H264Encoder({ width: 1280, height: 720 });
 
-    expect(encoder.latencyMode).toBe("quality");
-    expect(fake.configured.map(c => c.latencyMode)).toEqual(["realtime", "quality"]);
+    expect(encoder.latencyMode).toBe("realtime");
+    expect(fake.configured.map(c => c.latencyMode)).toEqual(["quality", "realtime"]);
     // Same configuration both times, latency mode apart: the fallback must not
     // quietly change the output format.
     const [first, second] = fake.configured;
@@ -146,7 +148,7 @@ describe("H264Encoder constructor", () => {
   it("surfaces every refusal, not just the last one", () => {
     fakeVideoEncoder(["realtime", "quality"]);
     // Whoever reads this error is debugging a browser that claims to encode
-    // H.264 and does not; knowing realtime was tried too is the useful part.
+    // H.264 and does not; knowing quality was tried too is the useful part.
     let message = "";
     try {
       new H264Encoder({ width: 1280, height: 720 });
@@ -167,17 +169,23 @@ describe("H264Encoder constructor", () => {
 
 describe("H264Encoder.validateLatencyModes", () => {
   it("rejects a mode the backend only refuses asynchronously", async () => {
-    // The defect of #406: isConfigSupported() and configure() both accept
-    // realtime, and the encoder dies a few milliseconds later.
-    const fake = fakeVideoEncoder([], ["realtime"]);
-    expect(await H264Encoder.validateLatencyModes()).toBe("quality");
-    expect(fake.probed.map(c => c.latencyMode)).toEqual(["realtime", "quality"]);
-    expect(fake.configured.map(c => c.latencyMode)).toEqual(["realtime", "quality"]);
+    // The defect of #406: isConfigSupported() and configure() both accept the
+    // mode, and the encoder dies a few milliseconds later.
+    const fake = fakeVideoEncoder([], ["quality"]);
+    expect(await H264Encoder.validateLatencyModes()).toBe("realtime");
+    expect(fake.probed.map(c => c.latencyMode)).toEqual(["quality", "realtime"]);
+    expect(fake.configured.map(c => c.latencyMode)).toEqual(["quality", "realtime"]);
   });
 
-  it("keeps realtime on a backend that encodes in it", async () => {
+  it("never reaches realtime on a backend that refuses it, as Gecko does (#406)", async () => {
+    const fake = fakeVideoEncoder([], ["realtime"]);
+    expect(await H264Encoder.validateLatencyModes()).toBe("quality");
+    expect(fake.probed.map(c => c.latencyMode)).toEqual(["quality"]);
+  });
+
+  it("keeps quality on a backend that encodes in it", async () => {
     fakeVideoEncoder();
-    expect(await H264Encoder.validateLatencyModes()).toBe("realtime");
+    expect(await H264Encoder.validateLatencyModes()).toBe("quality");
   });
 
   it("returns null when every mode is refused asynchronously", async () => {
@@ -187,33 +195,33 @@ describe("H264Encoder.validateLatencyModes", () => {
   });
 
   it("validates once per realm, however many callers ask", async () => {
-    const fake = fakeVideoEncoder([], ["realtime"]);
+    const fake = fakeVideoEncoder([], ["quality"]);
     const [a, b] = await Promise.all([
       H264Encoder.validateLatencyModes(),
       H264Encoder.validateLatencyModes(),
     ]);
-    expect([a, b]).toEqual(["quality", "quality"]);
+    expect([a, b]).toEqual(["realtime", "realtime"]);
     await H264Encoder.validateLatencyModes();
     expect(fake.probed).toHaveLength(2);
   });
 
   it("makes the constructor skip the mode it refused", async () => {
-    const fake = fakeVideoEncoder([], ["realtime"]);
+    const fake = fakeVideoEncoder([], ["quality"]);
     await H264Encoder.validateLatencyModes({ width: 1280, height: 720 });
     const before = fake.configured.length;
 
     const encoder = new H264Encoder({ width: 1280, height: 720 });
 
-    expect(encoder.latencyMode).toBe("quality");
+    expect(encoder.latencyMode).toBe("realtime");
     // Not even tried: a synchronous configure() cannot tell this mode apart
     // from a working one.
-    expect(fake.configured.slice(before).map(c => c.latencyMode)).toEqual(["quality"]);
+    expect(fake.configured.slice(before).map(c => c.latencyMode)).toEqual(["realtime"]);
   });
 
   it("names both modes when validation left none", async () => {
     fakeVideoEncoder([], ["realtime", "quality"]);
     await H264Encoder.validateLatencyModes();
-    expect(() => new H264Encoder({ width: 1280, height: 720 })).toThrow(/realtime.*quality/);
+    expect(() => new H264Encoder({ width: 1280, height: 720 })).toThrow(/quality.*realtime/);
   });
 });
 
@@ -222,16 +230,16 @@ describe("H264Encoder asynchronous failure", () => {
   // to fail where a caller can catch it, instead of throwing from a browser
   // task as it did before #406.
   it("rejects from flush() instead of throwing from the error callback", async () => {
-    fakeVideoEncoder([], ["realtime"]);
+    fakeVideoEncoder([], ["quality"]);
     const encoder = new H264Encoder({ width: 1280, height: 720 });
-    expect(encoder.latencyMode).toBe("realtime");
+    expect(encoder.latencyMode).toBe("quality");
 
     await expect(encoder.flush()).rejects.toThrow(/EncodingError.*not supported/);
-    await expect(encoder.flush()).rejects.toThrow(/realtime/);
+    await expect(encoder.flush()).rejects.toThrow(/quality/);
   });
 
   it("refuses to encode once the encoder has failed", async () => {
-    fakeVideoEncoder([], ["realtime"]);
+    fakeVideoEncoder([], ["quality"]);
     const encoder = new H264Encoder({ width: 1280, height: 720 });
     await expect(encoder.flush()).rejects.toThrow();
 
