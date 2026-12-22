@@ -48,7 +48,8 @@
   <div id="perf-overlay" class="demo-status" style="font-family:monospace;font-size:13px;">
     <span id="perf-quality">source: —</span> ·
     <span id="perf-onscreen">on screen: —</span> ·
-    <span id="perf-speed">speedX: —</span>
+    <span id="perf-speed">speedX: —</span> ·
+    <span id="perf-dropped">encoder drops: 0</span>
   </div>
   <textarea id="log" class="demo-log" readonly></textarea>
 
@@ -103,6 +104,7 @@ const nativeHevc = typeof MediaSource !== 'undefined'
 
 let player = null;
 let busHits = 0;
+let encoderDrops = 0;
 
 HevcMpegts.subscribeSegmentStat((stat) => {
   busHits++;
@@ -112,7 +114,11 @@ HevcMpegts.subscribeSegmentStat((stat) => {
     stat.width + 'x' + stat.height,
     'speedX=' + stat.speedX.toFixed(2),
     'totalMs=' + stat.totalMs.toFixed(0),
-    'frames=' + stat.frames);
+    'frames=' + stat.frames,
+    'dropped=' + (stat.droppedFrames || 0));
+  // Frames the H.264 encoder returned no chunk for, since the page loaded (#442)
+  encoderDrops += stat.droppedFrames || 0;
+  document.getElementById('perf-dropped').textContent = 'encoder drops: ' + encoderDrops;
 });
 
 async function loadStream(presetUrl, { autoplay = true } = {}) {

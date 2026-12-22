@@ -11814,11 +11814,7 @@
           const i = frameCount++;
           const ts = ptsAssigner.next(frame) ?? this._extrapolate(segmentBaseTime, i);
           assigned.push(ts);
-          this._encoder.encode(
-            frame,
-            Math.round(ts.pts / this._timescale * 1e6),
-            i === 0
-          );
+          this._encoder.encode(frame, ptsToUs(ts.pts, this._timescale), i === 0);
         }
       };
       for (const sample of samples) {
@@ -11857,14 +11853,13 @@
         const codec = this._audioConfig ? `${this._encoder.codec},mp4a.40.2` : this._encoder.codec;
         this._initResult = { initSegment, codec };
       }
-      const segmentEnd = ptsAssigner.segmentEnd();
-      const durations = assigned.map((ts, i) => closeDuration(ts, i + 1 < assigned.length ? assigned[i + 1].pts : segmentEnd));
-      const muxerSamples = chunks.map((c, i) => ({
-        data: c.data,
-        duration: i < durations.length ? durations[i] : Math.round(c.duration * this._timescale / 1e6),
-        isKeyframe: c.isKeyframe,
-        compositionTimeOffset: 0
-      }));
+      const { samples: muxerSamples, dropped: droppedFrames } = pairChunksWithFrames(
+        chunks,
+        assigned,
+        ptsAssigner.segmentEnd(),
+        this._timescale
+      );
+      if (droppedFrames > 0) warnDroppedFrames(droppedFrames, assigned.length);
       const muxBaseTime = assigned.length > 0 ? assigned[0].pts : segmentBaseTime;
       let mediaSegment;
       if (this._audioConfig && audioSamples.length > 0) {
@@ -11889,7 +11884,8 @@
         frames: frameCount,
         segDurMs,
         width: frameW,
-        height: frameH
+        height: frameH,
+        droppedFrames
       };
       const totalMs = demuxMs + decodeMs + encodeMs;
       if (totalMs > 0) {
@@ -11899,7 +11895,8 @@
           speedX: segDurMs / totalMs,
           frames: frameCount,
           width: frameW,
-          height: frameH
+          height: frameH,
+          droppedFrames
         });
       }
       return mediaSegment;
@@ -11935,11 +11932,7 @@
         this._encoder.onChunk = (chunk) => batchChunks.push(chunk);
         for (let i = 0; i < batch.length; i++) {
           const { frame, pts } = batch[i];
-          this._encoder.encode(
-            frame,
-            Math.round(pts / this._timescale * 1e6),
-            batchStart + i === 0
-          );
+          this._encoder.encode(frame, ptsToUs(pts, this._timescale), batchStart + i === 0);
         }
         await this._encoder.flush();
         if (batchChunks.length === 0) return;
@@ -11957,17 +11950,13 @@
           };
         }
         const batchBaseTime = batch[0].pts;
-        const muxerSamples = batchChunks.map((c, i) => {
-          const timed = batch[i];
-          const successor = i + 1 < batch.length ? batch[i + 1].pts : nextPts ?? ptsAssigner.segmentEnd();
-          const duration = timed ? closeDuration(timed, successor) : Math.round(c.duration * this._timescale / 1e6);
-          return {
-            data: c.data,
-            duration,
-            isKeyframe: c.isKeyframe,
-            compositionTimeOffset: 0
-          };
-        });
+        const { samples: muxerSamples, dropped } = pairChunksWithFrames(
+          batchChunks,
+          batch,
+          nextPts ?? ptsAssigner.segmentEnd(),
+          this._timescale
+        );
+        droppedFrames += dropped;
         const mediaSegment = this._muxer.muxSegment(muxerSamples, batchBaseTime);
         await onChunk(mediaSegment, !initEmitted ? this._initResult : null);
         initEmitted = true;
@@ -11978,6 +11967,7 @@
       let frameH = 0;
       let frameCount = 0;
       let encodedCount = 0;
+      let droppedFrames = 0;
       let pending = [];
       const ingest = async (frames) => {
         if (frames.length === 0) return;
@@ -12018,6 +12008,7 @@
         pending = [];
       }
       encodeMs += performance.now() - tTail0;
+      if (droppedFrames > 0) warnDroppedFrames(droppedFrames, frameCount);
       const demuxMs = tDemuxEnd - tDemux0;
       const segDurTicks = samples.reduce((sum, s) => sum + s.duration, 0);
       const segDurMs = segDurTicks / this._timescale * 1e3;
@@ -12029,7 +12020,8 @@
         frames: frameCount,
         segDurMs,
         width: frameW,
-        height: frameH
+        height: frameH,
+        droppedFrames
       };
       const totalMs = demuxMs + decodeMs + encodeMs;
       if (totalMs > 0) {
@@ -12039,7 +12031,8 @@
           speedX: segDurMs / totalMs,
           frames: frameCount,
           width: frameW,
-          height: frameH
+          height: frameH,
+          droppedFrames
         });
       }
     }
@@ -12198,6 +12191,33 @@
   }
   function closeDuration(ts, successor) {
     return successor != null && successor > ts.pts ? successor - ts.pts : ts.nominalDuration;
+  }
+  function warnDroppedFrames(dropped, encoded) {
+    log.warn(`H.264 encoder returned no chunk for ${dropped} of ${encoded} frames; the previous pictures were held in their place`);
+  }
+  function ptsToUs(pts, timescale) {
+    return Math.round(pts / timescale * 1e6);
+  }
+  function pairChunksWithFrames(chunks, frames, successorOfLast, timescale) {
+    const frameByUs = /* @__PURE__ */ new Map();
+    frames.forEach((f, j) => frameByUs.set(ptsToUs(f.pts, timescale), j));
+    const frameOf = chunks.map((c) => frameByUs.get(c.timestamp));
+    const firstKept = frameOf.findIndex((j) => j !== void 0);
+    const samples = chunks.map((c, k) => {
+      const j = frameOf[k];
+      let duration;
+      if (j === void 0) {
+        duration = Math.round(c.duration * timescale / 1e6);
+      } else {
+        let next;
+        for (let n = k + 1; n < chunks.length && next === void 0; n++) next = frameOf[n];
+        const start2 = k === firstKept ? { ...frames[j], pts: frames[0].pts } : frames[j];
+        duration = closeDuration(start2, next !== void 0 ? frames[next].pts : successorOfLast);
+      }
+      return { data: c.data, duration, isKeyframe: c.isKeyframe, compositionTimeOffset: 0 };
+    });
+    const matched = new Set(frameOf.filter((j) => j !== void 0)).size;
+    return { samples, dropped: frames.length - matched };
   }
   var DisplayPtsAssigner = class {
     /**

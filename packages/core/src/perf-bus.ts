@@ -24,6 +24,12 @@ export interface SegmentPerfStat {
   width: number;
   /** Decoded frame height in pixels. */
   height: number;
+  /**
+   * Frames the H.264 encoder returned no chunk for, which the transcoder
+   * covered by holding the previous picture (#442). Absent from stats
+   * published by code that does not count them.
+   */
+  droppedFrames?: number;
 }
 
 type Listener = (stat: SegmentPerfStat) => void;

@@ -52,7 +52,8 @@
     <span id="cmp-onscreen">on screen: —</span> ·
     <span id="cmp-speed">speedX: —</span> ·
     <span id="cmp-cap">cap: —</span> ·
-    <span id="cmp-reason">reason: —</span>
+    <span id="cmp-reason">reason: —</span> ·
+    <span id="cmp-dropped">encoder drops: 0</span>
   </div>
   <textarea id="log" class="demo-log" readonly></textarea>
 
@@ -99,6 +100,7 @@ let cleanup = null;
 let computeDetach = null;
 let busDetach = null;
 let busHits = 0;
+let encoderDrops = 0;
 
 // DIAGNOSTIC: raw subscription to the perf-bus, completely bypasses
 // the compute-aware adapter. If this fires but the overlay doesn't,
@@ -110,7 +112,11 @@ busDetach = HevcShaka.subscribeSegmentStat((stat) => {
     stat.width + 'x' + stat.height,
     'speedX=' + stat.speedX.toFixed(2),
     'totalMs=' + stat.totalMs.toFixed(0),
-    'frames=' + stat.frames);
+    'frames=' + stat.frames,
+    'dropped=' + (stat.droppedFrames || 0));
+  // Frames the H.264 encoder returned no chunk for, since the page loaded (#442)
+  encoderDrops += stat.droppedFrames || 0;
+  document.getElementById('cmp-dropped').textContent = 'encoder drops: ' + encoderDrops;
 });
 
 // Surface Shaka logs in the textarea below so the demo doubles as

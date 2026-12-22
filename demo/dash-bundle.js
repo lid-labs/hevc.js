@@ -33,7 +33,7 @@ var HevcDash = (() => {
     subscribeSegmentStat: () => subscribeSegmentStat
   });
 
-  // packages/core/dist/chunk-M6WO4WIK.js
+  // packages/core/dist/chunk-UBSLOGNP.js
   var FIELDS = [
     "y",
     "cb",
@@ -152,23 +152,28 @@ var HevcDash = (() => {
       try {
         const ret = this._api.getFrame(this._dec, index, framePtr);
         if (ret !== 0) return null;
-        return this._readFrameFromPtr(framePtr);
+        return this._readFrameFromPtr(framePtr, false);
       } finally {
         m._free(framePtr);
       }
     }
-    _extractDrainedFrame(index) {
+    _extractDrainedFrame(index, packed) {
       const m = this._m;
       const framePtr = m._malloc(this._layout.size);
       try {
         const ret = this._api.getDrainedFrame(this._dec, index, framePtr);
         if (ret !== 0) return null;
-        return this._readFrameFromPtr(framePtr);
+        return this._readFrameFromPtr(framePtr, packed);
       } finally {
         m._free(framePtr);
       }
     }
-    _readFrameFromPtr(framePtr) {
+    /**
+     * With `packed`, an 8-bit picture comes out as consecutive Uint8Array views
+     * of one I420 buffer, which toI420() hands to the encoder as it is (#440).
+     * Without it, or above 8 bits, the planes are Uint16Array.
+     */
+    _readFrameFromPtr(framePtr, packed) {
       const m = this._m;
       const at = this._layout.offset;
       const yPtr = m.getValue(framePtr + at.y, "*");
@@ -184,6 +189,15 @@ var HevcDash = (() => {
       const poc = m.getValue(framePtr + at.poc, "i32");
       const cvsId = m.getValue(framePtr + at.cvs_id, "i32");
       const bps = m.getValue(framePtr + at.bytes_per_sample, "i32");
+      if (packed && bps === 1) {
+        const ySize = width * height;
+        const cSize = cw * ch;
+        const i420 = new Uint8Array(ySize + cSize * 2);
+        const y2 = copyBytePlane(m.HEAPU8, yPtr, width, height, strideY, i420.subarray(0, ySize));
+        const cb2 = copyBytePlane(m.HEAPU8, cbPtr, cw, ch, strideC, i420.subarray(ySize, ySize + cSize));
+        const cr2 = copyBytePlane(m.HEAPU8, crPtr, cw, ch, strideC, i420.subarray(ySize + cSize));
+        return { y: y2, cb: cb2, cr: cr2, width, height, chromaWidth: cw, chromaHeight: ch, bitDepth: bd, poc, cvsId };
+      }
       const y = copyPlane(m, yPtr, width, height, strideY, bps);
       const cb = copyPlane(m, cbPtr, cw, ch, strideC, bps);
       const cr = copyPlane(m, crPtr, cw, ch, strideC, bps);
@@ -234,6 +248,16 @@ var HevcDash = (() => {
      * a picture before it has been bumped out. See docs/memory-envelope.md.
      */
     drain() {
+      return this._drain(false);
+    }
+    /**
+     * drain(), with 8-bit planes left as Uint8Array (see DecodedFrame).
+     * @internal Public as drain() at the next major of @hevcjs/core, see #444.
+     */
+    drainDecoded() {
+      return this._drain(true);
+    }
+    _drain(packed) {
       const m = this._m;
       const countPtr = m._malloc(4);
       try {
@@ -242,7 +266,7 @@ var HevcDash = (() => {
         const count = m.getValue(countPtr, "i32");
         const frames = [];
         for (let i = 0; i < count; i++) {
-          const frame = this._extractDrainedFrame(i);
+          const frame = this._extractDrainedFrame(i, packed);
           if (frame) frames.push(frame);
         }
         return frames;
@@ -255,6 +279,16 @@ var HevcDash = (() => {
      * Returns all buffered frames in display order.
      */
     flush() {
+      return this._flush(false);
+    }
+    /**
+     * flush(), with 8-bit planes left as Uint8Array (see DecodedFrame).
+     * @internal Public as flush() at the next major of @hevcjs/core, see #444.
+     */
+    flushDecoded() {
+      return this._flush(true);
+    }
+    _flush(packed) {
       const ret = this._api.flush(this._dec);
       if (ret !== 0) return [];
       const m = this._m;
@@ -266,7 +300,7 @@ var HevcDash = (() => {
           for (let i = 0; ; i++) {
             const r = this._api.getDrainedFrame(this._dec, i, framePtr);
             if (r !== 0) break;
-            frames.push(this._readFrameFromPtr(framePtr));
+            frames.push(this._readFrameFromPtr(framePtr, packed));
           }
         } finally {
           m._free(framePtr);
@@ -315,6 +349,12 @@ var HevcDash = (() => {
       }
     }
   };
+  function copyBytePlane(heap, ptr, width, height, stride, out) {
+    for (let y = 0; y < height; y++) {
+      out.set(heap.subarray(ptr + y * stride, ptr + y * stride + width), y * width);
+    }
+    return out;
+  }
   function copyPlane(m, ptr, width, height, stride, bytesPerSample) {
     const out = new Uint16Array(width * height);
     const heap = bytesPerSample === 1 ? m.HEAPU8 : m.HEAPU16;
@@ -10712,6 +10752,37 @@ var HevcDash = (() => {
   registerDescriptors(descriptor_exports);
 
   // packages/core/dist/index.js
+  function toI420(frame) {
+    const ySize = frame.width * frame.height;
+    const cSize = frame.chromaWidth * frame.chromaHeight;
+    const { y, cb, cr } = frame;
+    if (y instanceof Uint8Array && cb instanceof Uint8Array && cr instanceof Uint8Array) {
+      const buf = y.buffer;
+      if (cb.buffer === buf && cr.buffer === buf && cb.byteOffset === y.byteOffset + ySize && cr.byteOffset === cb.byteOffset + cSize) {
+        return new Uint8Array(buf, y.byteOffset, ySize + cSize * 2);
+      }
+      const i4202 = new Uint8Array(ySize + cSize * 2);
+      i4202.set(y);
+      i4202.set(cb, ySize);
+      i4202.set(cr, ySize + cSize);
+      return i4202;
+    }
+    const shift = frame.bitDepth > 8 ? frame.bitDepth - 8 : 0;
+    const i420 = new Uint8Array(ySize + cSize * 2);
+    for (let i = 0; i < ySize; i++) {
+      const v = y[i] >> shift;
+      i420[i] = v > 255 ? 255 : v;
+    }
+    for (let i = 0; i < cSize; i++) {
+      const v = cb[i] >> shift;
+      i420[ySize + i] = v > 255 ? 255 : v;
+    }
+    for (let i = 0; i < cSize; i++) {
+      const v = cr[i] >> shift;
+      i420[ySize + cSize + i] = v > 255 ? 255 : v;
+    }
+    return i420;
+  }
   function pickH264Codec(w, h) {
     const pixels = w * h;
     if (pixels > 2073600) return "avc1.640033";
@@ -10822,7 +10893,7 @@ var HevcDash = (() => {
     }
     /**
      * Encode a decoded HEVC frame.
-     * Converts Uint16Array YUV planes to I420 Uint8Array, creates VideoFrame, encodes.
+     * Builds the I420 buffer (see toI420), creates VideoFrame, encodes.
      */
     encode(frame, timestampUs, keyFrame = false) {
       if (this._error) {
@@ -10830,30 +10901,11 @@ var HevcDash = (() => {
           `VideoEncoder is no longer usable in latencyMode "${this._latencyMode}" (${describeError(this._error)})`
         );
       }
-      const w = frame.width;
-      const h = frame.height;
-      const cw = frame.chromaWidth;
-      const ch = frame.chromaHeight;
-      const shift = frame.bitDepth > 8 ? frame.bitDepth - 8 : 0;
-      const ySize = w * h;
-      const cSize = cw * ch;
-      const i420 = new Uint8Array(ySize + cSize * 2);
-      for (let i = 0; i < ySize; i++) {
-        const v = frame.y[i] >> shift;
-        i420[i] = v > 255 ? 255 : v;
-      }
-      for (let i = 0; i < cSize; i++) {
-        const v = frame.cb[i] >> shift;
-        i420[ySize + i] = v > 255 ? 255 : v;
-      }
-      for (let i = 0; i < cSize; i++) {
-        const v = frame.cr[i] >> shift;
-        i420[ySize + cSize + i] = v > 255 ? 255 : v;
-      }
+      const i420 = toI420(frame);
       const videoFrame = new VideoFrame(i420, {
         format: "I420",
-        codedWidth: w,
-        codedHeight: h,
+        codedWidth: frame.width,
+        codedHeight: frame.height,
         timestamp: timestampUs,
         duration: Math.round(1e6 / this._fps),
         colorSpace: { primaries: "bt709", transfer: "bt709", matrix: "bt709" }
@@ -11774,25 +11826,21 @@ var HevcDash = (() => {
           const i = frameCount++;
           const ts = ptsAssigner.next(frame) ?? this._extrapolate(segmentBaseTime, i);
           assigned.push(ts);
-          this._encoder.encode(
-            frame,
-            Math.round(ts.pts / this._timescale * 1e6),
-            i === 0
-          );
+          this._encoder.encode(frame, ptsToUs(ts.pts, this._timescale), i === 0);
         }
       };
       for (const sample of samples) {
         const tFeed0 = performance.now();
         this._decoder.feed(toAnnexB(sample.nalUnits));
         ptsAssigner.noteSuppressed(this._decoder.takeSuppressedPictures());
-        const frames = this._decoder.drain();
+        const frames = this._decoder.drainDecoded();
         const tDrainEnd = performance.now();
         decodeMs += tDrainEnd - tFeed0;
         encodeDrained(frames);
         encodeMs += performance.now() - tDrainEnd;
       }
       const tSegFlush = performance.now();
-      const tail = this._decoder.flush();
+      const tail = this._decoder.flushDecoded();
       decodeMs += performance.now() - tSegFlush;
       const tTailEncode = performance.now();
       encodeDrained(tail);
@@ -11817,14 +11865,13 @@ var HevcDash = (() => {
         const codec = this._audioConfig ? `${this._encoder.codec},mp4a.40.2` : this._encoder.codec;
         this._initResult = { initSegment, codec };
       }
-      const segmentEnd = ptsAssigner.segmentEnd();
-      const durations = assigned.map((ts, i) => closeDuration(ts, i + 1 < assigned.length ? assigned[i + 1].pts : segmentEnd));
-      const muxerSamples = chunks.map((c, i) => ({
-        data: c.data,
-        duration: i < durations.length ? durations[i] : Math.round(c.duration * this._timescale / 1e6),
-        isKeyframe: c.isKeyframe,
-        compositionTimeOffset: 0
-      }));
+      const { samples: muxerSamples, dropped: droppedFrames } = pairChunksWithFrames(
+        chunks,
+        assigned,
+        ptsAssigner.segmentEnd(),
+        this._timescale
+      );
+      if (droppedFrames > 0) warnDroppedFrames(droppedFrames, assigned.length);
       const muxBaseTime = assigned.length > 0 ? assigned[0].pts : segmentBaseTime;
       let mediaSegment;
       if (this._audioConfig && audioSamples.length > 0) {
@@ -11849,7 +11896,8 @@ var HevcDash = (() => {
         frames: frameCount,
         segDurMs,
         width: frameW,
-        height: frameH
+        height: frameH,
+        droppedFrames
       };
       const totalMs = demuxMs + decodeMs + encodeMs;
       if (totalMs > 0) {
@@ -11859,7 +11907,8 @@ var HevcDash = (() => {
           speedX: segDurMs / totalMs,
           frames: frameCount,
           width: frameW,
-          height: frameH
+          height: frameH,
+          droppedFrames
         });
       }
       return mediaSegment;
@@ -11895,11 +11944,7 @@ var HevcDash = (() => {
         this._encoder.onChunk = (chunk) => batchChunks.push(chunk);
         for (let i = 0; i < batch.length; i++) {
           const { frame, pts } = batch[i];
-          this._encoder.encode(
-            frame,
-            Math.round(pts / this._timescale * 1e6),
-            batchStart + i === 0
-          );
+          this._encoder.encode(frame, ptsToUs(pts, this._timescale), batchStart + i === 0);
         }
         await this._encoder.flush();
         if (batchChunks.length === 0) return;
@@ -11917,17 +11962,13 @@ var HevcDash = (() => {
           };
         }
         const batchBaseTime = batch[0].pts;
-        const muxerSamples = batchChunks.map((c, i) => {
-          const timed = batch[i];
-          const successor = i + 1 < batch.length ? batch[i + 1].pts : nextPts ?? ptsAssigner.segmentEnd();
-          const duration = timed ? closeDuration(timed, successor) : Math.round(c.duration * this._timescale / 1e6);
-          return {
-            data: c.data,
-            duration,
-            isKeyframe: c.isKeyframe,
-            compositionTimeOffset: 0
-          };
-        });
+        const { samples: muxerSamples, dropped } = pairChunksWithFrames(
+          batchChunks,
+          batch,
+          nextPts ?? ptsAssigner.segmentEnd(),
+          this._timescale
+        );
+        droppedFrames += dropped;
         const mediaSegment = this._muxer.muxSegment(muxerSamples, batchBaseTime);
         await onChunk(mediaSegment, !initEmitted ? this._initResult : null);
         initEmitted = true;
@@ -11938,6 +11979,7 @@ var HevcDash = (() => {
       let frameH = 0;
       let frameCount = 0;
       let encodedCount = 0;
+      let droppedFrames = 0;
       let pending = [];
       const ingest = async (frames) => {
         if (frames.length === 0) return;
@@ -11961,14 +12003,14 @@ var HevcDash = (() => {
         const tFeed0 = performance.now();
         this._decoder.feed(toAnnexB(sample.nalUnits));
         ptsAssigner.noteSuppressed(this._decoder.takeSuppressedPictures());
-        const frames = this._decoder.drain();
+        const frames = this._decoder.drainDecoded();
         const tDrainEnd = performance.now();
         decodeMs += tDrainEnd - tFeed0;
         await ingest(frames);
         encodeMs += performance.now() - tDrainEnd;
       }
       const tSegFlush = performance.now();
-      const tail = this._decoder.flush();
+      const tail = this._decoder.flushDecoded();
       decodeMs += performance.now() - tSegFlush;
       const tTail0 = performance.now();
       await ingest(tail);
@@ -11978,6 +12020,7 @@ var HevcDash = (() => {
         pending = [];
       }
       encodeMs += performance.now() - tTail0;
+      if (droppedFrames > 0) warnDroppedFrames(droppedFrames, frameCount);
       const demuxMs = tDemuxEnd - tDemux0;
       const segDurTicks = samples.reduce((sum, s) => sum + s.duration, 0);
       const segDurMs = segDurTicks / this._timescale * 1e3;
@@ -11989,7 +12032,8 @@ var HevcDash = (() => {
         frames: frameCount,
         segDurMs,
         width: frameW,
-        height: frameH
+        height: frameH,
+        droppedFrames
       };
       const totalMs = demuxMs + decodeMs + encodeMs;
       if (totalMs > 0) {
@@ -11999,7 +12043,8 @@ var HevcDash = (() => {
           speedX: segDurMs / totalMs,
           frames: frameCount,
           width: frameW,
-          height: frameH
+          height: frameH,
+          droppedFrames
         });
       }
     }
@@ -12009,7 +12054,7 @@ var HevcDash = (() => {
      */
     async flush() {
       if (!this._decoder) return null;
-      const remaining = this._decoder.flush();
+      const remaining = this._decoder.flushDecoded();
       if (remaining.length === 0) return null;
       return this._encodeFrames(remaining);
     }
@@ -12158,6 +12203,33 @@ var HevcDash = (() => {
   }
   function closeDuration(ts, successor) {
     return successor != null && successor > ts.pts ? successor - ts.pts : ts.nominalDuration;
+  }
+  function warnDroppedFrames(dropped, encoded) {
+    log.warn(`H.264 encoder returned no chunk for ${dropped} of ${encoded} frames; the previous pictures were held in their place`);
+  }
+  function ptsToUs(pts, timescale) {
+    return Math.round(pts / timescale * 1e6);
+  }
+  function pairChunksWithFrames(chunks, frames, successorOfLast, timescale) {
+    const frameByUs = /* @__PURE__ */ new Map();
+    frames.forEach((f, j) => frameByUs.set(ptsToUs(f.pts, timescale), j));
+    const frameOf = chunks.map((c) => frameByUs.get(c.timestamp));
+    const firstKept = frameOf.findIndex((j) => j !== void 0);
+    const samples = chunks.map((c, k) => {
+      const j = frameOf[k];
+      let duration;
+      if (j === void 0) {
+        duration = Math.round(c.duration * timescale / 1e6);
+      } else {
+        let next;
+        for (let n = k + 1; n < chunks.length && next === void 0; n++) next = frameOf[n];
+        const start2 = k === firstKept ? { ...frames[j], pts: frames[0].pts } : frames[j];
+        duration = closeDuration(start2, next !== void 0 ? frames[next].pts : successorOfLast);
+      }
+      return { data: c.data, duration, isKeyframe: c.isKeyframe, compositionTimeOffset: 0 };
+    });
+    const matched = new Set(frameOf.filter((j) => j !== void 0)).size;
+    return { samples, dropped: frames.length - matched };
   }
   var DisplayPtsAssigner = class {
     /**
@@ -12456,7 +12528,8 @@ var HevcDash = (() => {
                   speedX: perf.segDurMs / totalMs,
                   frames: perf.frames,
                   width: perf.width,
-                  height: perf.height
+                  height: perf.height,
+                  droppedFrames: perf.droppedFrames
                 });
               }
             }
@@ -12541,7 +12614,8 @@ var HevcDash = (() => {
                 speedX: perf.segDurMs / totalMs,
                 frames: perf.frames,
                 width: perf.width,
-                height: perf.height
+                height: perf.height,
+                droppedFrames: perf.droppedFrames
               });
             }
           }
