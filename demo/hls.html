@@ -53,7 +53,8 @@
     <span id="perf-onscreen">on screen: —</span> ·
     <span id="perf-speed">speedX: —</span> ·
     <span id="perf-cap">cap: —</span> ·
-    <span id="perf-reason">reason: —</span>
+    <span id="perf-reason">reason: —</span> ·
+    <span id="perf-dropped">encoder drops: 0</span>
   </div>
   <textarea id="log" class="demo-log" readonly></textarea>
 
@@ -99,6 +100,7 @@ let hls = null;
 let cleanup = null;
 let busDetach = null;
 let busHits = 0;
+let encoderDrops = 0;
 
 // Raw subscription to the perf-bus: if this fires, HEVC segments are
 // being routed through the transcoder.
@@ -112,7 +114,11 @@ busDetach = HevcHls.subscribeSegmentStat((stat) => {
     stat.width + 'x' + stat.height,
     'speedX=' + stat.speedX.toFixed(2),
     'totalMs=' + stat.totalMs.toFixed(0),
-    'frames=' + stat.frames);
+    'frames=' + stat.frames,
+    'dropped=' + (stat.droppedFrames || 0));
+  // Frames the H.264 encoder returned no chunk for, since the page loaded (#442)
+  encoderDrops += stat.droppedFrames || 0;
+  document.getElementById('perf-dropped').textContent = 'encoder drops: ' + encoderDrops;
 });
 
 async function loadM3U8(presetUrl, { autoplay = true } = {}) {
