@@ -1,5 +1,17 @@
 # @hevcjs/core
 
+## 1.10.0
+
+### Minor Changes
+
+- [#453](https://github.com/lid-labs/hevc.js/pull/453) [`6b649c9`](https://github.com/lid-labs/hevc.js/commit/6b649c9d43daa0d31ce02a5688e04eb01d486911) Thanks [@privaloops](https://github.com/privaloops)! - Keep a transcoded segment at its source length when the H.264 encoder drops frames. Chrome's hardware encoder on macOS returns fewer chunks than frames in realtime mode at tight bitrates, with no error ([#442](https://github.com/lid-labs/hevc.js/issues/442)). Chunks are now paired with their frames by timestamp instead of by index, so the picture before a dropped frame holds the screen in its place instead of every later sample shifting by one slot. Drops are logged, and counted in a new optional `droppedFrames` field of `SegmentPerfStat`.
+
+### Patch Changes
+
+- [#445](https://github.com/lid-labs/hevc.js/pull/445) [`fbf0394`](https://github.com/lid-labs/hevc.js/commit/fbf03940f35141cf2b519c4be64ab5147e88d221) Thanks [@privaloops](https://github.com/privaloops)! - Transcoding 8-bit HEVC no longer widens every sample to 16 bits and back before H.264 encoding: the decoder copies 8-bit pictures straight into the I420 buffer the encoder hands to `VideoFrame`. About 15 to 20% less time per frame at 720p and 1080p on Chromium. The public API is unchanged.
+
+- [#455](https://github.com/lid-labs/hevc.js/pull/455) [`23d6381`](https://github.com/lid-labs/hevc.js/commit/23d6381477bafae83393d9958b1faf350b327e27) Thanks [@privaloops](https://github.com/privaloops)! - Try the H.264 encoder's `quality` latency mode before `realtime`. On an Apple M4 Pro, Chrome 159 and Safari 27.2 dropped frames silently in `realtime` at low bitrates, and never in `quality`, which encoded as fast or faster ([#442](https://github.com/lid-labs/hevc.js/issues/442)). `realtime` remains the fallback for a backend that refuses `quality`.
+
 ## 1.9.3
 
 ### Patch Changes

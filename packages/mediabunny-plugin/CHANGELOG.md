@@ -1,5 +1,12 @@
 # @hevcjs/mediabunny-plugin
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [[`fbf0394`](https://github.com/lid-labs/hevc.js/commit/fbf03940f35141cf2b519c4be64ab5147e88d221), [`6b649c9`](https://github.com/lid-labs/hevc.js/commit/6b649c9d43daa0d31ce02a5688e04eb01d486911), [`23d6381`](https://github.com/lid-labs/hevc.js/commit/23d6381477bafae83393d9958b1faf350b327e27)]:
+  - @hevcjs/core@1.10.0
+
 ## 0.2.0
 
 ### Minor Changes
