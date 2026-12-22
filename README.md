@@ -38,7 +38,7 @@ See [ROADMAP.md](ROADMAP.md) for what's next.
 **Covered**
 
 - **DASH and HLS, VOD and live** — fMP4 segments, through dash.js, Shaka Player or hls.js. Live needs no extra setup: the intercept is handed segments, not the manifest, so a `type="dynamic"` MPD or a sliding playlist reaches it as a VOD one does ([details](#how-the-transcoding-works)).
-- **MPEG-TS and FLV over HTTP, VOD and live, through mpegts.js** — no plugin: mpegts.js feeds a main-thread `MediaSource` by default, where the core intercept sees it ([setup](#mpegtsjs), measurements in [#395](https://github.com/lid-labs/hevc.js/issues/395)). Not with `enableWorkerForMSE`, nor on iPhone.
+- **MPEG-TS and FLV over HTTP, VOD and live, through mpegts.js** — no plugin: mpegts.js feeds a main-thread `MediaSource` by default, where the core intercept sees it ([setup](#mpegtsjs), measurements in [#395](https://github.com/lid-labs/hevc.js/issues/395)). Not with `enableWorkerForMSE` in Chromium, nor on iPhone.
 - **Decoding files and extracting frames** — `@hevcjs/core/decoder` turns HEVC into YUV with no player involved, and without pulling a demuxer into your bundle. Also available as a [C API](#c-api) for native builds.
 
 **Not covered**
@@ -181,7 +181,7 @@ player.attachMediaElement(videoElement);
 player.load();
 ```
 
-No plugin: [mpegts.js](https://github.com/xqq/mpegts.js) transmuxes MPEG-TS and FLV to fMP4 and appends it to a main-thread `MediaSource`, one SourceBuffer per track, so the intercept sees the HEVC one as it does under dash.js. Measured in a Chromium build with no HEVC decoder: TS and FLV files, live HTTP-FLV and HTTP-TS at 720p, live HTTP-FLV at 1080p, no dropped frame ([#395](https://github.com/lid-labs/hevc.js/issues/395)). Two limits: with `enableWorkerForMSE: true` the `MediaSource` lives in mpegts.js's worker and the HEVC SourceBuffer is refused; iPhone Safari has only `ManagedMediaSource`, where the intercept does not install. In live, mpegts.js appends 2 to 3 frames at a time, each transcoded as a segment of its own. End-to-end latency was not measured. `isTypeSupported` is the simple check here; the player plugins also probe a real SourceBuffer, since some browsers claim HEVC support they do not have.
+No plugin: [mpegts.js](https://github.com/xqq/mpegts.js) transmuxes MPEG-TS and FLV to fMP4 and appends it to a main-thread `MediaSource`, one SourceBuffer per track, so the intercept sees the HEVC one as it does under dash.js. Measured in a Chromium build with no HEVC decoder: TS and FLV files, live HTTP-FLV and HTTP-TS at 720p, live HTTP-FLV at 1080p, no dropped frame ([#395](https://github.com/lid-labs/hevc.js/issues/395)). Two limits: with `enableWorkerForMSE: true`, Chromium creates the `MediaSource` in mpegts.js's worker and the HEVC SourceBuffer is refused; iPhone Safari has only `ManagedMediaSource`, where the intercept does not install. In live, mpegts.js appends 2 to 3 frames at a time, each transcoded as a segment of its own. End-to-end latency was not measured. `isTypeSupported` is the simple check here; the dash.js and hls.js plugins also probe a real SourceBuffer, since some browsers claim HEVC support they do not have.
 
 ### Mediabunny
 

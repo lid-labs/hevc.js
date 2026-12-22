@@ -38,7 +38,7 @@
 **已支持**
 
 - **DASH 和 HLS，点播与直播** — fMP4 分片，通过 dash.js、Shaka Player 或 hls.js 播放。直播无需额外配置：拦截层拿到的是分片而不是 manifest，所以 `type="dynamic"` 的 MPD 或滑动窗口播放列表与点播走同一条路径（详见[转码工作原理](#转码工作原理)）。
-- **通过 mpegts.js 播放 HTTP 上的 MPEG-TS 和 FLV，点播与直播** — 无需插件：mpegts.js 默认在主线程使用 `MediaSource`，核心拦截层能够拦截到它（测试结果见 [#395](https://github.com/lid-labs/hevc.js/issues/395)）。启用 `enableWorkerForMSE` 时以及在 iPhone 上不可用。
+- **通过 mpegts.js 播放 HTTP 上的 MPEG-TS 和 FLV，点播与直播** — 无需插件：mpegts.js 默认在主线程使用 `MediaSource`，核心拦截层能够拦截到它（测试结果见 [#395](https://github.com/lid-labs/hevc.js/issues/395)）。在 Chromium 中启用 `enableWorkerForMSE` 时以及在 iPhone 上不可用。
 - **解码文件与提取帧** — `@hevcjs/core/decoder` 将 HEVC 解码为 YUV，不需要播放器，也不会将解复用器打进你的构建产物。原生构建可使用 [C API](#c-api)。
 
 **不支持**

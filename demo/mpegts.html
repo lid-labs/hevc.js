@@ -54,7 +54,7 @@
 
   <div class="demo-code"><span class="cm">// Zero build — load everything from a CDN. Install the intercept before</span>
 <span class="cm">// mpegts.js creates its MediaSource, and keep that MediaSource on the main</span>
-<span class="cm">// thread: with enableWorkerForMSE it lives in a worker the intercept cannot reach.</span>
+<span class="cm">// thread: with enableWorkerForMSE, Chromium puts it in a worker out of reach.</span>
 <span class="kw">import</span> { <span class="fn">installMSEIntercept</span> } <span class="kw">from</span> <span class="str">'https://esm.sh/@hevcjs/core@1'</span>;
 
 <span class="kw">if</span> (<span class="kw">typeof</span> MediaSource !== <span class="str">'undefined'</span> &amp;&amp; !MediaSource.<span class="fn">isTypeSupported</span>(<span class="str">'video/mp4; codecs="hvc1.1.6.L93.B0"'</span>)) {
@@ -167,14 +167,14 @@ async function loadStream(presetUrl, { autoplay = true } = {}) {
     console.log('[demo] Native HEVC support detected — playing without transcoding');
   }
 
-  // mpegts.js reads the container from `type`; a live URL keeps the default
-  // VOD settings off (?live=1 for an endless HTTP-FLV / HTTP-TS stream).
+  // `type` selects the MSE player; mpegts.js probes the container from the
+  // data. ?live=1 marks an endless HTTP-FLV / HTTP-TS stream.
   const type = /\.flv(\?|$)/i.test(url) ? 'flv' : 'mpegts';
   player = mpegts.createPlayer(
     { type, isLive: qp.get('live') === '1', url: new URL(url, location.href).href },
     // The intercept patches the main-thread MediaSource. With
-    // enableWorkerForMSE, mpegts.js would create it in its own worker, out of
-    // the intercept's reach, and the HEVC SourceBuffer would be refused (#395).
+    // enableWorkerForMSE, where the browser allows it (Chromium), mpegts.js
+    // creates it in its own worker, out of the intercept's reach, and the HEVC SourceBuffer would be refused (#395).
     { enableWorkerForMSE: false },
   );
   player.on(mpegts.Events.ERROR, (errType, detail, info) => {
