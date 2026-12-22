@@ -38,12 +38,13 @@
 **已支持**
 
 - **DASH 和 HLS，点播与直播** — fMP4 分片，通过 dash.js、Shaka Player 或 hls.js 播放。直播无需额外配置：拦截层拿到的是分片而不是 manifest，所以 `type="dynamic"` 的 MPD 或滑动窗口播放列表与点播走同一条路径（详见[转码工作原理](#转码工作原理)）。
+- **通过 mpegts.js 播放 HTTP 上的 MPEG-TS 和 FLV，点播与直播** — 无需插件：mpegts.js 默认在主线程使用 `MediaSource`，核心拦截层能够拦截到它（测试结果见 [#395](https://github.com/lid-labs/hevc.js/issues/395)）。启用 `enableWorkerForMSE` 时以及在 iPhone 上不可用。
 - **解码文件与提取帧** — `@hevcjs/core/decoder` 将 HEVC 解码为 YUV，不需要播放器，也不会将解复用器打进你的构建产物。原生构建可使用 [C API](#c-api)。
 
 **不支持**
 
-- **摄像头与低延迟传输** — RTSP、FLV、WebSocket、WebRTC。没有对应的插件，而且按分片转码会带来权衡段落中测得的首片 2-3 秒延迟，实时监控流未必能接受。[h265web.js](https://github.com/numberwolf/h265web.js) 的文档声明支持 FLV、WebSocket 和 WebRTC/WHEP。
-- **HEVC-in-TS** — 尚未验证，见 [ROADMAP.md](ROADMAP.md)。这里的 HLS 指 fMP4。
+- **RTSP、WebRTC、WebSocket** — 任何浏览器中 RTSP 都需要服务器中转，WebRTC 不经过 MSE，通过 mpegts.js 的 WebSocket-FLV 尚未测试。[h265web.js](https://github.com/numberwolf/h265web.js) 的文档声明支持 FLV、WebSocket 和 WebRTC/WHEP。
+- **通过 hls.js 的 HEVC-in-TS** — 尚未验证，见 [ROADMAP.md](ROADMAP.md)。这里的 HLS 指 fMP4；通过 mpegts.js 的 MPEG-TS 见上文。
 - **低延迟 DASH 和 HLS** — LL-HLS、LL-DASH 和分块 CMAF。按分片转码的模式不适用于部分分块。由多个 CMAF 分块组成的完整分片可以播放；逐块追加则不支持。
 
 ---

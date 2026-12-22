@@ -38,12 +38,13 @@ See [ROADMAP.md](ROADMAP.md) for what's next.
 **Covered**
 
 - **DASH and HLS, VOD and live** — fMP4 segments, through dash.js, Shaka Player or hls.js. Live needs no extra setup: the intercept is handed segments, not the manifest, so a `type="dynamic"` MPD or a sliding playlist reaches it as a VOD one does ([details](#how-the-transcoding-works)).
+- **MPEG-TS and FLV over HTTP, VOD and live, through mpegts.js** — no plugin: mpegts.js feeds a main-thread `MediaSource` by default, where the core intercept sees it ([setup](#mpegtsjs), measurements in [#395](https://github.com/lid-labs/hevc.js/issues/395)). Not with `enableWorkerForMSE`, nor on iPhone.
 - **Decoding files and extracting frames** — `@hevcjs/core/decoder` turns HEVC into YUV with no player involved, and without pulling a demuxer into your bundle. Also available as a [C API](#c-api) for native builds.
 
 **Not covered**
 
-- **Camera and low-latency transports** — RTSP, FLV, WebSocket, WebRTC. No plugin exists for them, and transcoding a segment at a time adds the 2-3s first-segment delay measured under Tradeoff, which a live camera feed may not tolerate. [h265web.js](https://github.com/numberwolf/h265web.js) documents FLV, WebSocket and WebRTC/WHEP support.
-- **HEVC-in-TS** — unvalidated, see [ROADMAP.md](ROADMAP.md). HLS here means fMP4.
+- **RTSP, WebRTC, WebSocket** — RTSP needs a server relay in any browser, WebRTC does not go through MSE, and WebSocket-FLV through mpegts.js was not tested. [h265web.js](https://github.com/numberwolf/h265web.js) documents FLV, WebSocket and WebRTC/WHEP support.
+- **HEVC-in-TS through hls.js** — unvalidated, see [ROADMAP.md](ROADMAP.md). HLS here means fMP4; MPEG-TS through mpegts.js is covered above.
 - **Low-latency DASH and HLS** — LL-HLS, LL-DASH and chunked CMAF. The segment-at-a-time model does not apply to partial chunks. A whole segment made of several CMAF chunks plays; appending it chunk by chunk does not.
 
 ---
@@ -158,6 +159,29 @@ hls.loadSource('https://example.com/playlist.m3u8');
 No player instance needed to attach: hls.js keeps HEVC levels in its ladder as long as the (patched) `MediaSource.isTypeSupported` accepts them. Supported today: fMP4 HLS with video-only, demuxed-audio, or muxed audio+video renditions. For muxed A/V (single `audiovideo` track) the HEVC video is transcoded and the AAC audio is passed through, re-muxed into one combined segment (main-thread path; AAC only). Validated end-to-end with a muxed test stream. See the [plugin README](packages/hlsjs-plugin/README.md) for details.
 
 ![hevc.js playing an HEVC HLS stream through hls.js — forced WASM transcoding to H.264, with the live per-segment transcode speed reported under the player](docs/assets/hlsjs-demo.gif)
+
+### mpegts.js
+
+```js
+import mpegts from 'mpegts.js';
+import { installMSEIntercept } from '@hevcjs/core';
+
+// Before mpegts.js creates its MediaSource. Skip it where HEVC plays natively:
+// once installed, the intercept transcodes every HEVC SourceBuffer.
+if (typeof MediaSource !== 'undefined' &&
+    !MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"')) {
+  installMSEIntercept({ workerUrl: './transcode-worker.js' });
+}
+
+const player = mpegts.createPlayer(
+  { type: 'flv', isLive: true, url: 'https://example.com/live.flv' },  // or type: 'mpegts'
+  { enableWorkerForMSE: false },  // the default: a MediaSource in a worker is out of the intercept's reach
+);
+player.attachMediaElement(videoElement);
+player.load();
+```
+
+No plugin: [mpegts.js](https://github.com/xqq/mpegts.js) transmuxes MPEG-TS and FLV to fMP4 and appends it to a main-thread `MediaSource`, one SourceBuffer per track, so the intercept sees the HEVC one as it does under dash.js. Measured in a Chromium build with no HEVC decoder: TS and FLV files, live HTTP-FLV and HTTP-TS at 720p, live HTTP-FLV at 1080p, no dropped frame ([#395](https://github.com/lid-labs/hevc.js/issues/395)). Two limits: with `enableWorkerForMSE: true` the `MediaSource` lives in mpegts.js's worker and the HEVC SourceBuffer is refused; iPhone Safari has only `ManagedMediaSource`, where the intercept does not install. In live, mpegts.js appends 2 to 3 frames at a time, each transcoded as a segment of its own. End-to-end latency was not measured. `isTypeSupported` is the simple check here; the player plugins also probe a real SourceBuffer, since some browsers claim HEVC support they do not have.
 
 ### Mediabunny
 
@@ -474,11 +498,12 @@ hevc.js/
 | [dash.js](https://hevcjs.dev/demo/dash.html) | HEVC DASH streams via dash.js + WASM transcoding |
 | [Shaka](https://hevcjs.dev/demo/shaka.html) | HEVC DASH streams via Shaka Player + WASM transcoding |
 | [hls.js](https://hevcjs.dev/demo/hls.html) | HEVC HLS streams (ABR + audio) via hls.js + WASM transcoding |
+| [mpegts.js](https://hevcjs.dev/demo/mpegts.html) | HEVC over MPEG-TS and FLV via mpegts.js + the core MSE intercept, no plugin |
 | [Mediabunny](https://hevcjs.dev/demo/mediabunny.html) | HEVC files (8 and 10-bit) read and decoded by Mediabunny, hevc.js as its decoder — or drop your own file |
 
 **Docs:** [dash.js plugin](https://hevcjs.dev/docs/dashjs-plugin.html) · [Shaka plugin](https://hevcjs.dev/docs/shaka-plugin.html) · [hls.js plugin](https://hevcjs.dev/docs/hlsjs-plugin.html) · [Mediabunny plugin](https://hevcjs.dev/docs/mediabunny-plugin.html)
 
-Each demo includes a **"Force transcoding"** toggle to bypass native HEVC detection — useful for testing the WASM pipeline on browsers that already support HEVC. Add `?force=1` to the page URL to have it checked on arrival. On iPhone Safari, which exposes only `ManagedMediaSource`, the toggle stays available on the Shaka demo only (`shaka.html?force=1`): the dash.js and hls.js plugins go through the MSE intercept, which needs classic `MediaSource`.
+Each demo includes a **"Force transcoding"** toggle to bypass native HEVC detection — useful for testing the WASM pipeline on browsers that already support HEVC. Add `?force=1` to the page URL to have it checked on arrival. On iPhone Safari, which exposes only `ManagedMediaSource`, the toggle stays available on the Shaka demo only (`shaka.html?force=1`): the dash.js and hls.js plugins, and the mpegts.js demo, go through the MSE intercept, which needs classic `MediaSource`.
 
 ### Run locally
 
