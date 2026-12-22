@@ -338,7 +338,7 @@ describe("extractTfdt", () => {
       const video = [{ trackId: 1, nalUnits: [], pts: 0, dts: 0, duration: 3600 }];
       let audio = [{ data: new Uint8Array([1]), pts: 0, dts: 0, duration: 1024 }];
       /* eslint-disable @typescript-eslint/no-explicit-any */
-      (t as any)._decoder = { feed() {}, takeSuppressedPictures: () => [], drain: () => [], flush: () => [] };
+      (t as any)._decoder = { feed() {}, takeSuppressedPictures: () => [], drainDecoded: () => [], flushDecoded: () => [] };
       (t as any)._demuxer = {
         parseSegment: () => video,
         audioTrack: { trackId: 2 },
@@ -437,13 +437,14 @@ describe("SegmentTranscoder.processMediaSegment decode/encode interleaving", () 
       this._suppressedReport = [];
       return out;
     }
-    drain() {
+    // The transcoder reads frames through the internal variants (#440).
+    drainDecoded() {
       this.calls.push("drain");
       const out = [];
       while (this._queue.length > 2) out.push(makeFrame(this._queue.shift()!));
       return out;
     }
-    flush() {
+    flushDecoded() {
       this.calls.push("flush");
       const out = [];
       while (this._queue.length > 0) out.push(makeFrame(this._queue.shift()!));

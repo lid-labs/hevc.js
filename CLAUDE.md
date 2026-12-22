@@ -61,7 +61,9 @@ manage versioning and publishing.
 1. Feature/fix PR includes a changeset → reviewed → merged into `main`.
 2. The Changesets GitHub Action opens (or updates) a "Release PR" that
    consolidates pending changesets.
-3. When you want to ship: merge the Release PR.
+3. When you want to ship: merge the Release PR. If it bumps a package to a
+   new major, first go through the open issues labelled `next-major`: they
+   hold changes deferred until a breaking release (e.g. #444).
 4. The Action then bumps versions, generates CHANGELOGs, publishes to npm,
    and creates GitHub releases + tags automatically.
 

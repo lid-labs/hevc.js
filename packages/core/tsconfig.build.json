@@ -2,6 +2,8 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "emitDeclarationOnly": true,
+    // Leaves out declarations tagged @internal, such as HEVCDecoder.drainDecoded().
+    "stripInternal": true,
     "noEmit": false
   },
   "include": ["src"],

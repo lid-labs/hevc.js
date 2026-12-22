@@ -1,10 +1,11 @@
 /**
  * H264Encoder — Wraps WebCodecs VideoEncoder to transcode YUV frames to H.264.
  *
- * Pipeline: HEVCFrame (Uint16Array YUV planes) → VideoFrame(I420) → VideoEncoder → EncodedVideoChunk
+ * Pipeline: decoded frame (YUV planes) → VideoFrame(I420) → VideoEncoder → EncodedVideoChunk
  */
 
-import type { HEVCFrame } from "./types.js";
+import type { DecodedFrame, HEVCFrame } from "./types.js";
+import { toI420 } from "./i420.js";
 
 export interface H264EncoderConfig {
   width: number;
@@ -233,45 +234,20 @@ export class H264Encoder {
 
   /**
    * Encode a decoded HEVC frame.
-   * Converts Uint16Array YUV planes to I420 Uint8Array, creates VideoFrame, encodes.
+   * Builds the I420 buffer (see toI420), creates VideoFrame, encodes.
    */
-  encode(frame: HEVCFrame, timestampUs: number, keyFrame = false): void {
+  encode(frame: HEVCFrame | DecodedFrame, timestampUs: number, keyFrame = false): void {
     if (this._error) {
       throw new Error(
         `VideoEncoder is no longer usable in latencyMode "${this._latencyMode}" (${describeError(this._error)})`,
       );
     }
-    const w = frame.width;
-    const h = frame.height;
-    const cw = frame.chromaWidth;
-    const ch = frame.chromaHeight;
-    const shift = frame.bitDepth > 8 ? frame.bitDepth - 8 : 0;
-
-    // Build I420 buffer: Y plane + U (Cb) plane + V (Cr) plane
-    const ySize = w * h;
-    const cSize = cw * ch;
-    const i420 = new Uint8Array(ySize + cSize * 2);
-
-    // Y plane
-    for (let i = 0; i < ySize; i++) {
-      const v = frame.y[i]! >> shift;
-      i420[i] = v > 255 ? 255 : v;
-    }
-    // U (Cb) plane
-    for (let i = 0; i < cSize; i++) {
-      const v = frame.cb[i]! >> shift;
-      i420[ySize + i] = v > 255 ? 255 : v;
-    }
-    // V (Cr) plane
-    for (let i = 0; i < cSize; i++) {
-      const v = frame.cr[i]! >> shift;
-      i420[ySize + cSize + i] = v > 255 ? 255 : v;
-    }
+    const i420 = toI420(frame);
 
     const videoFrame = new VideoFrame(i420, {
       format: "I420",
-      codedWidth: w,
-      codedHeight: h,
+      codedWidth: frame.width,
+      codedHeight: frame.height,
       timestamp: timestampUs,
       duration: Math.round(1_000_000 / this._fps),
       colorSpace: { primaries: "bt709", transfer: "bt709", matrix: "bt709" },
