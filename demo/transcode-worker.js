@@ -11008,7 +11008,14 @@
       return await Promise.race([
         promise,
         new Promise((_, reject) => {
-          timer = setTimeout(() => reject(timeoutError(what, ms)), ms);
+          const arm = () => {
+            const due = Date.now() + ms;
+            timer = setTimeout(() => {
+              if (Date.now() - due > 1e3) arm();
+              else reject(timeoutError(what, ms));
+            }, ms);
+          };
+          arm();
         })
       ]);
     } finally {

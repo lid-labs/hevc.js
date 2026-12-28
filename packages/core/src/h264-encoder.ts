@@ -135,7 +135,16 @@ async function withDeadline<T>(promise: Promise<T>, ms: number, what: string): P
     return await Promise.race([
       promise,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(timeoutError(what, ms)), ms);
+        const arm = () => {
+          const due = Date.now() + ms;
+          timer = setTimeout(() => {
+            // Fired well after it was due: the page was suspended, so the
+            // probe had no chance to answer. Give it a full delay again.
+            if (Date.now() - due > 1_000) arm();
+            else reject(timeoutError(what, ms));
+          }, ms);
+        };
+        arm();
       }),
     ]);
   } finally {

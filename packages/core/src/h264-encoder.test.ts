@@ -363,6 +363,27 @@ describe("H264Encoder WebCodecs deadlines (#454)", () => {
 describe("H264Encoder stall check and page suspension (#454)", () => {
   afterEach(() => { vi.useRealTimers(); });
 
+  it("does not time a probe out across a page suspension", async () => {
+    vi.useFakeTimers();
+    let answer: (r: unknown) => void = () => {};
+    class SlowVideoEncoder {
+      state = "unconfigured";
+      configure(): void { this.state = "configured"; }
+      flush(): Promise<void> { return Promise.resolve(); }
+      close(): void { this.state = "closed"; }
+      static isConfigSupported(config: VideoEncoderConfig) {
+        return new Promise((r) => { answer = () => r({ supported: true, config }); });
+      }
+    }
+    vi.stubGlobal("VideoEncoder", SlowVideoEncoder);
+    const validation = H264Encoder.validateLatencyModes();
+    // The page sleeps 60 s: the probe timer fires late
+    vi.setSystemTime(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(5_000);
+    answer(undefined);
+    await expect(validation).resolves.toBe("quality");
+  });
+
   it("does not count a suspended page as a stall", async () => {
     vi.useFakeTimers();
     let resolveFlush: () => void = () => {};
