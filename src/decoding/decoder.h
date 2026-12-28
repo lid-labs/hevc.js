@@ -62,6 +62,10 @@ public:
     // pictures within one coded video sequence (§8.3.1).
     std::vector<SuppressedPicture> take_suppressed_pictures();
 
+    // Pictures dropped since the decoder was created: those that failed to
+    // decode, and those skipped after a failure until the next IRAP picture.
+    uint64_t dropped_pictures() const { return dropped_pictures_; }
+
     // Get DPB (for testing)
     const DPB& dpb() const { return dpb_; }
 
@@ -78,6 +82,11 @@ private:
     // Decoded pictures with PicOutputFlag = 0, drained by
     // take_suppressed_pictures()
     std::vector<SuppressedPicture> suppressed_;
+
+    uint64_t dropped_pictures_ = 0;
+    // Set when a picture failed: the pictures after it may reference it, so
+    // they are skipped until the next IRAP picture.
+    bool awaiting_irap_ = false;
 
     // CVS counter — incremented at each IRAP with NoRaslOutputFlag
     int32_t cvs_id_ = 0;

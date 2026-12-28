@@ -7,6 +7,7 @@
 
 #include <cstring>
 #include <cstdio>
+#include <exception>
 
 namespace hevc {
 
@@ -16,7 +17,11 @@ DecodeStatus Decoder::decode(const uint8_t* data, size_t size) {
 
     HEVC_LOG(PARSE, "Decoded %zu NAL units", nals.size());
 
-    // Process NALs: parameter sets first, then decode each picture
+    // Process NALs: parameter sets first, then decode each picture. A picture
+    // that fails is dropped, not the buffer: the loop goes on with the next one
+    // (#459). The call fails only when it decoded nothing and dropped something.
+    size_t decoded = 0;
+    size_t dropped = 0;
     size_t i = 0;
     while (i < nals.size()) {
         auto type = nals[i].header.nal_unit_type;
@@ -24,13 +29,23 @@ DecodeStatus Decoder::decode(const uint8_t* data, size_t size) {
         if (type == NalUnitType::VPS_NUT ||
             type == NalUnitType::SPS_NUT ||
             type == NalUnitType::PPS_NUT) {
-            ps_mgr_.process_nal(nals[i]);
+            // A parameter set that does not parse is skipped like a picture
+            // that fails: the pictures that need it fail in turn.
+            try {
+                ps_mgr_.process_nal(nals[i]);
+            } catch (const std::exception& e) {
+                HEVC_LOG(PARSE, "Parameter set skipped: %s", e.what());
+            }
             i++;
         } else if (is_vcl(type)) {
             // Collect all VCL NALs belonging to the same picture
             size_t first_vcl = i;
             i++;
             while (i < nals.size() && is_vcl(nals[i].header.nal_unit_type)) {
+                // A slice reduced to its NAL header has no first_slice flag to
+                // read. Treat it as a picture of its own, which then fails,
+                // rather than let the read abort the picture before it.
+                if (nals[i].rbsp.empty()) break;
                 BitstreamReader bs(nals[i].rbsp.data(), nals[i].rbsp.size());
                 bool first_slice = bs.read_flag();
                 if (first_slice) break; // New picture starts here
@@ -38,8 +53,36 @@ DecodeStatus Decoder::decode(const uint8_t* data, size_t size) {
             }
             size_t vcl_count = i - first_vcl;
 
-            auto status = decode_picture(nals, first_vcl, vcl_count);
-            if (status != DecodeStatus::OK) return status;
+            if (awaiting_irap_) {
+                if (!is_irap(type)) {
+                    dropped++;
+                    dropped_pictures_++;
+                    continue;
+                }
+                // The IRAP opens decoding again (§8.1): its RASL pictures
+                // reference pictures that were lost, so they are not output.
+                dpb_.resync_at_next_irap();
+                awaiting_irap_ = false;
+            }
+
+            const uint64_t allocations = dpb_.allocations();
+            DecodeStatus status;
+            try {
+                status = decode_picture(nals, first_vcl, vcl_count);
+            } catch (const std::exception& e) {
+                HEVC_LOG(PARSE, "Picture dropped: %s", e.what());
+                status = DecodeStatus::ERROR;
+            }
+            if (status == DecodeStatus::OK) {
+                decoded++;
+            } else {
+                // Only a picture this call allocated is removed: a failure
+                // before allocation leaves the previous picture current.
+                if (dpb_.allocations() != allocations) dpb_.discard_current();
+                awaiting_irap_ = true;
+                dropped++;
+                dropped_pictures_++;
+            }
         } else if (type == NalUnitType::EOS_NUT || type == NalUnitType::EOB_NUT) {
             // §8.1: the first picture after it is an IRAP with NoRaslOutputFlag = 1
             dpb_.end_of_sequence();
@@ -50,6 +93,7 @@ DecodeStatus Decoder::decode(const uint8_t* data, size_t size) {
         }
     }
 
+    if (decoded == 0 && dropped > 0) return DecodeStatus::ERROR;
     return DecodeStatus::OK;
 }
 

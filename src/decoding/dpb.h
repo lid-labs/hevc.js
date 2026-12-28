@@ -37,6 +37,10 @@ public:
     // §8.1: an end-of-sequence (or end-of-bitstream) NAL unit. The next IRAP
     // opens a new coded video sequence, with NoRaslOutputFlag = 1.
     void end_of_sequence();
+    // After a picture failed: the next IRAP opens decoding again, as the first
+    // one of the bitstream does (NoRaslOutputFlag = 1), but unlike after an EOS
+    // a CRA there outputs the pictures still pending instead of dropping them.
+    void resync_at_next_irap() { cvs_start_pending_ = true; }
 
     // §C.5.2.2 NoOutputOfPriorPicsFlag of the picture derive_poc last ran on.
     bool no_output_of_prior_pics() const { return no_output_of_prior_pics_; }
@@ -87,6 +91,15 @@ public:
 
     // Mark current picture as short-term reference after decoding (§8.1 step 4)
     void mark_current_as_short_term_ref();
+
+    // Remove the current picture, which failed to decode: it is neither
+    // output nor kept as a reference.
+    void discard_current();
+
+    // Pictures allocated so far. Tells whether a decode allocated one: the
+    // current picture's address cannot, since a new picture may reuse the
+    // storage of one evicted just before it.
+    uint64_t allocations() const { return allocations_; }
 
     // Output and bumping process (§C.5 simplified — legacy batch mode)
     // Returns pictures that should be output (in POC order)
@@ -148,6 +161,7 @@ private:
     // DPB storage
     std::vector<std::shared_ptr<Picture>> pictures_;
     Picture* current_pic_ = nullptr;
+    uint64_t allocations_ = 0;
 
     // POC state (§8.3.1) — "prevTid0Pic" values
     int32_t prev_poc_lsb_ = 0;

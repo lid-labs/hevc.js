@@ -497,7 +497,18 @@ Picture* DPB::alloc_picture(int width, int height, ChromaFormat fmt,
     pic->allocate(width, height, fmt, bd_luma, bd_chroma);
     pictures_.push_back(pic);
     current_pic_ = pic.get();
+    allocations_++;
     return current_pic_;
+}
+
+void DPB::discard_current() {
+    if (!current_pic_) return;
+    const Picture* failed = current_pic_;
+    pictures_.erase(std::remove_if(pictures_.begin(), pictures_.end(),
+                                   [failed](const auto& p) { return p.get() == failed; }),
+                    pictures_.end());
+    current_pic_ = nullptr;
+    col_pic_ = nullptr;
 }
 
 void DPB::mark_current_as_short_term_ref() {
