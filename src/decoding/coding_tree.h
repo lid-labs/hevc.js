@@ -97,6 +97,10 @@ struct DecodingContext {
     // Phase 10: slice index per CTU (for cross-slice boundary detection)
     uint16_t* slice_idx = nullptr;         // array [PicSizeInCtbsY], indexed by CtbAddrInRs
     int current_slice_idx = 0;             // slice index being decoded (set before each decode_slice_segment_data)
+    // Set by decode_slice_segment_data: CtbAddrInTs one past the last CTB the
+    // segment decoded, so the caller can tell a picture whose segments leave
+    // CTBs out (#459).
+    int slice_end_ctb_ts = 0;
 
     // Phase 10: per-slice headers for correct filter parameter lookup
     const SliceHeader* const* slice_headers = nullptr;  // array of pointers, indexed by slice_idx

@@ -91,6 +91,7 @@ var HevcMpegts = (() => {
         flush: module.cwrap("hevc_decoder_flush", "number", ["number"]),
         getSuppressedPictureCount: module.cwrap("hevc_decoder_get_suppressed_picture_count", "number", ["number"]),
         takeSuppressedPictures: module.cwrap("hevc_decoder_take_suppressed_pictures", "number", ["number", "number", "number"]),
+        getDroppedPictureCount: module.cwrap("hevc_decoder_get_dropped_picture_count", "number", ["number"]),
         frameLayout: module.cwrap("hevc_frame_layout", "string", [])
       };
       this._layout = parseFrameLayout(this._api.frameLayout());
@@ -344,6 +345,19 @@ var HevcMpegts = (() => {
       } finally {
         m._free(ptr);
       }
+    }
+    /**
+     * Pictures dropped since this decoder was created. A picture that fails to
+     * decode is dropped, and so are the pictures after it until the next IRAP
+     * picture, which may reference it; the rest of the buffer is still decoded.
+     * `decode()` and `feed()` throw only when a call decoded no picture and
+     * dropped at least one. A count that grows tells a damaged stream from a
+     * healthy one. Dropped pictures are not in `takeSuppressedPictures()`: to
+     * map frames onto per-sample timestamps, feed one access unit per call,
+     * where each dropped picture throws.
+     */
+    get droppedPictures() {
+      return this._api.getDroppedPictureCount(this._dec);
     }
     /** Release decoder resources */
     destroy() {

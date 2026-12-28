@@ -101,6 +101,7 @@ function fakeModule(picture: Picture, layout: Record<string, number> = WASM32_LA
     hevc_decoder_destroy: () => 0,
     hevc_decoder_decode: () => 0,
     hevc_decoder_get_frame_count: () => 1,
+    hevc_decoder_get_dropped_picture_count: () => 3,
     hevc_decoder_get_frame: (_dec: number, _index: number, framePtr: number) => writeFrame(framePtr),
     // drain() and flush() hand out the same single picture, at index 0.
     hevc_decoder_drain: (_dec: number, countPtr: number) => {
@@ -294,4 +295,22 @@ describe("HEVCDecoder internal planes (#440)", () => {
       expect([...frame.y]).toEqual([16, 200, 255, 0, 128, 17]);
     });
   }
+});
+
+describe("HEVCDecoder.droppedPictures (#459)", () => {
+  it("reads the decoder's dropped picture count", async () => {
+    (globalThis as Record<string, unknown>).HEVCDecoderModule = () =>
+      Promise.resolve(fakeModule({
+        luma: { rows: [[16]], stride: 1 },
+        chroma: { rows: [[128]], stride: 1 },
+        bitDepth: 8,
+        bytesPerSample: 1,
+      }));
+    const decoder = await HEVCDecoder.create();
+    try {
+      expect(decoder.droppedPictures).toBe(3);
+    } finally {
+      decoder.destroy();
+    }
+  });
 });

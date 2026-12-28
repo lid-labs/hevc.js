@@ -617,6 +617,8 @@ bool decode_slice_segment_data(DecodingContext& ctx, BitstreamReader& bs,
         sps.PicWidthInCtbsY >= 2 &&
         sh.num_entry_point_offsets + 1 == static_cast<uint32_t>(sps.PicHeightInCtbsY) &&
         ctx.thread_pool && ctx.thread_pool->num_workers() > 1) {
+        // One segment covering every row, by the condition above
+        ctx.slice_end_ctb_ts = sps.PicSizeInCtbsY;
         return decode_wpp_parallel(ctx, bs, substream_byte_pos);
     }
 
@@ -774,6 +776,9 @@ bool decode_slice_segment_data(DecodingContext& ctx, BitstreamReader& bs,
         }
     }
 
+    // The loop leaves CtbAddrInTs on the last CTB decoded, or one past the
+    // picture when it ran out of CTBs
+    ctx.slice_end_ctb_ts = end_of_slice ? CtbAddrInTs + 1 : CtbAddrInTs;
     return true;
 }
 
