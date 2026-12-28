@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <stdexcept>
 #include "bitstream/bitstream_reader.h"
 
 using namespace hevc;
@@ -255,4 +256,28 @@ TEST(BitstreamReader, ByteAlignment_WhenNotAligned) {
     EXPECT_EQ(bs.bits_read(), 8u);
     EXPECT_TRUE(bs.byte_aligned());
     EXPECT_EQ(bs.read_bits(8), 0xCDu);
+}
+
+// Substream entry points come from the stream: a seek past the end must leave
+// the reader at the end, where reads behave as on a truncated stream.
+TEST(BitstreamReader, SeekPastEndClampsToEnd) {
+    uint8_t data[16] = {};
+    for (size_t i = 0; i < sizeof(data); i++) data[i] = static_cast<uint8_t>(0xA0 + i);
+    BitstreamReader bs(data, sizeof(data));
+
+    bs.seek_to_byte(1000);
+    EXPECT_EQ(bs.byte_position(), sizeof(data));
+    EXPECT_TRUE(bs.eof());
+    EXPECT_EQ(bs.read_bits_safe(8), 0u);
+    EXPECT_THROW(bs.read_bits(1), std::runtime_error);
+
+    // On a 32-bit size_t, byte_pos_ + 8 wrapped round for positions in the last
+    // 8 bytes below 2^32, and refill() then read from there
+    bs.seek_to_byte(static_cast<size_t>(-4));
+    EXPECT_EQ(bs.byte_position(), sizeof(data));
+    EXPECT_EQ(bs.read_bits_safe(16), 0u);
+
+    // A seek inside the data is unchanged
+    bs.seek_to_byte(3);
+    EXPECT_EQ(bs.read_bits(8), 0xA3u);
 }
