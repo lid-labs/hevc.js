@@ -4,6 +4,7 @@
 #include "decoding/decoder.h"
 #include "common/types.h"
 
+#include <climits>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -210,6 +211,12 @@ int hevc_decoder_take_suppressed_pictures(HEVCDecoder* dec, int32_t* out, int ma
     }
     dec->suppressed.clear();
     return count;
+}
+
+int hevc_decoder_get_dropped_picture_count(HEVCDecoder* dec) {
+    if (!dec) return 0;
+    const uint64_t n = dec->decoder.dropped_pictures();
+    return n > static_cast<uint64_t>(INT_MAX) ? INT_MAX : static_cast<int>(n);
 }
 
 int hevc_decoder_get_info(HEVCDecoder* dec, HEVCStreamInfo* info) {
