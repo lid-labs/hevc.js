@@ -247,3 +247,161 @@ describe("H264Encoder asynchronous failure", () => {
       .toThrow(/no longer usable/);
   });
 });
+
+describe("H264Encoder WebCodecs deadlines (#454)", () => {
+  // A VideoEncoder that never answers: Safari on an iPhone 16 was seen in this
+  // state until restarted. `hang` picks what never settles; `chunkEveryMs`
+  // makes flush() emit a chunk at that period, for `flushMs`, before resolving.
+  function stuckVideoEncoder(opts: {
+    hang: Array<"isConfigSupported" | "flush">;
+    chunkEveryMs?: number;
+    flushMs?: number;
+  }) {
+    const probed: VideoEncoderConfig[] = [];
+    class StuckVideoEncoder {
+      state = "unconfigured";
+      private _output: (chunk: unknown) => void;
+      constructor(init: VideoEncoderInit) {
+        this._output = init.output as unknown as (chunk: unknown) => void;
+      }
+      configure(): void { this.state = "configured"; }
+      encode(): void {}
+      flush(): Promise<void> {
+        if (opts.hang.includes("flush") && !opts.chunkEveryMs) return new Promise(() => {});
+        if (!opts.chunkEveryMs) return Promise.resolve();
+        return new Promise((resolve) => {
+          const chunk = {
+            byteLength: 1, timestamp: 0, duration: 40_000, type: "delta",
+            copyTo: () => {},
+          };
+          const timer = setInterval(() => this._output(chunk), opts.chunkEveryMs);
+          setTimeout(() => { clearInterval(timer); resolve(); }, opts.flushMs);
+        });
+      }
+      close(): void { this.state = "closed"; }
+      static isConfigSupported(config: VideoEncoderConfig) {
+        probed.push(config);
+        if (opts.hang.includes("isConfigSupported")) return new Promise(() => {});
+        return Promise.resolve({ supported: true, config });
+      }
+    }
+    vi.stubGlobal("VideoEncoder", StuckVideoEncoder);
+    return { probed };
+  }
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("rejects a validation whose isConfigSupported() never answers, without trying the next mode", async () => {
+    vi.useFakeTimers();
+    const { probed } = stuckVideoEncoder({ hang: ["isConfigSupported"] });
+    const validation = H264Encoder.validateLatencyModes();
+    const assertion = expect(validation).rejects.toThrow(/did not answer within 5 s.*restarting the browser/);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await assertion;
+    // One mode probed: a timeout is not a refusal, so it does not fall through
+    expect(probed).toHaveLength(1);
+  });
+
+  it("rejects a validation whose empty flush() never answers", async () => {
+    vi.useFakeTimers();
+    stuckVideoEncoder({ hang: ["flush"] });
+    const validation = H264Encoder.validateLatencyModes();
+    const assertion = expect(validation).rejects.toMatchObject({ name: "WebCodecsTimeoutError" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await assertion;
+  });
+
+  it("does not remember a timed-out validation", async () => {
+    vi.useFakeTimers();
+    stuckVideoEncoder({ hang: ["isConfigSupported"] });
+    const first = H264Encoder.validateLatencyModes();
+    const assertion = expect(first).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await assertion;
+
+    // WebCodecs answers again, as after a browser restart
+    stuckVideoEncoder({ hang: [] });
+    await expect(H264Encoder.validateLatencyModes()).resolves.toBe("quality");
+  });
+
+  it("reports a stuck WebCodecs as unsupported from checkSupport()", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    stuckVideoEncoder({ hang: ["isConfigSupported"] });
+    const support = H264Encoder.checkSupport();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await support).toBe(false);
+  });
+
+  it("rejects a flush() that gets no chunk for 10 s, and refuses to encode afterwards", async () => {
+    vi.useFakeTimers();
+    stuckVideoEncoder({ hang: ["flush"] });
+    const encoder = new H264Encoder({ width: 1280, height: 720 });
+    const flush = encoder.flush();
+    const assertion = expect(flush).rejects.toThrow(/flush\(\) did not answer within 10 s/);
+    await vi.advanceTimersByTimeAsync(9_999);
+    await vi.advanceTimersByTimeAsync(1);
+    await assertion;
+    expect(() => encoder.encode({ width: 1280, height: 720 } as never, 0, true))
+      .toThrow(/no longer usable/);
+  });
+
+  it("lets a long flush() run while chunks keep coming", async () => {
+    vi.useFakeTimers();
+    // 30 s of encoding, a chunk every 3 s: slow, not stuck
+    stuckVideoEncoder({ hang: [], chunkEveryMs: 3_000, flushMs: 30_000 });
+    const encoder = new H264Encoder({ width: 3840, height: 2160 });
+    let chunks = 0;
+    encoder.onChunk = () => { chunks++; };
+    const flush = encoder.flush();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await expect(flush).resolves.toBeUndefined();
+    expect(chunks).toBeGreaterThanOrEqual(9);
+  });
+});
+
+describe("H264Encoder stall check and page suspension (#454)", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("does not count a suspended page as a stall", async () => {
+    vi.useFakeTimers();
+    let resolveFlush: () => void = () => {};
+    class SlowVideoEncoder {
+      state = "unconfigured";
+      configure(): void { this.state = "configured"; }
+      flush(): Promise<void> { return new Promise((r) => { resolveFlush = r; }); }
+      close(): void { this.state = "closed"; }
+    }
+    vi.stubGlobal("VideoEncoder", SlowVideoEncoder);
+    const encoder = new H264Encoder({ width: 1280, height: 720 });
+    const flush = encoder.flush();
+    // The page sleeps 60 s: the clock jumps, the stall timer fires late
+    vi.setSystemTime(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+    // Back in the foreground, the encoder answers
+    resolveFlush();
+    await expect(flush).resolves.toBeUndefined();
+  });
+
+  it("closes a stuck encoder once, and close() afterwards does not throw", async () => {
+    vi.useFakeTimers();
+    let closes = 0;
+    class StuckVideoEncoder {
+      state = "unconfigured";
+      configure(): void { this.state = "configured"; }
+      flush(): Promise<void> { return new Promise(() => {}); }
+      close(): void {
+        if (this.state === "closed") throw new DOMException("closed", "InvalidStateError");
+        closes++;
+        this.state = "closed";
+      }
+    }
+    vi.stubGlobal("VideoEncoder", StuckVideoEncoder);
+    const encoder = new H264Encoder({ width: 1280, height: 720 });
+    const assertion = expect(encoder.flush()).rejects.toMatchObject({ name: "WebCodecsTimeoutError" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await assertion;
+    expect(() => encoder.close()).not.toThrow();
+    expect(closes).toBe(1);
+  });
+});
