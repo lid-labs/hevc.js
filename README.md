@@ -366,6 +366,11 @@ int hevc_decoder_get_frame(HEVCDecoder* dec, int index, HEVCFrame* frame);
 int hevc_decoder_get_suppressed_picture_count(HEVCDecoder* dec);
 int hevc_decoder_take_suppressed_pictures(HEVCDecoder* dec, int32_t* out, int max);
 
+// Pictures dropped since creation: one that fails to decode, and those after
+// it until the next IRAP picture. The rest of the buffer is still decoded;
+// decode/feed fail only when a call decoded nothing and dropped something.
+int hevc_decoder_get_dropped_picture_count(HEVCDecoder* dec);
+
 // Byte offsets of HEVCFrame's fields, as "name:offset,...,_size:N" — for a
 // caller that reads a frame out of the module's memory rather than through the
 // struct, as the JavaScript wrappers do.

@@ -110,6 +110,8 @@ const tail = decoder.flush();     // end of stream
 decoder.destroy();
 ```
 
+A picture that fails to decode is dropped, and so are the pictures after it until the next IRAP picture, since they may reference it; the rest of the buffer is still decoded. `decode()` and `feed()` throw only when a call decoded no picture and dropped at least one. `decoder.droppedPictures` counts the pictures dropped since the decoder was created, which tells a damaged stream — an IP camera over RTSP, a live source joined mid-stream — from a healthy one.
+
 ### Compute-aware ABR primitives
 
 `@hevcjs/core` publishes a `SegmentPerfStat` on every successful segment transcode. Both `@hevcjs/shaka-plugin` and `@hevcjs/dashjs-plugin` consume this bus to cap variants when the device can't keep up. You can subscribe directly if you're integrating with a different player or building custom telemetry:
