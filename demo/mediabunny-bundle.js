@@ -19,7 +19,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
 })();
 "use strict";
 (() => {
-  // ../core/dist/chunk-TZAJHBJ3.js
+  // ../core/dist/chunk-TX6VFVZH.js
   var FIELDS = [
     "y",
     "cb",
@@ -334,7 +334,9 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
      * picture, which may reference it; the rest of the buffer is still decoded.
      * \`decode()\` and \`feed()\` throw only when a call decoded no picture and
      * dropped at least one. A count that grows tells a damaged stream from a
-     * healthy one.
+     * healthy one. Dropped pictures are not in \`takeSuppressedPictures()\`: to
+     * map frames onto per-sample timestamps, feed one access unit per call,
+     * where each dropped picture throws.
      */
     get droppedPictures() {
       return this._api.getDroppedPictureCount(this._dec);

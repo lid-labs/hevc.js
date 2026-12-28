@@ -110,7 +110,7 @@ const tail = decoder.flush();     // end of stream
 decoder.destroy();
 ```
 
-A picture that fails to decode is dropped, and so are the pictures after it until the next IRAP picture, since they may reference it; the rest of the buffer is still decoded. `decode()` and `feed()` throw only when a call decoded no picture and dropped at least one. `decoder.droppedPictures` counts the pictures dropped since the decoder was created, which tells a damaged stream — an IP camera over RTSP, a live source joined mid-stream — from a healthy one.
+A picture that fails to decode is dropped, and so are the pictures after it until the next IRAP picture, since they may reference it; the rest of the buffer is still decoded. `decode()` and `feed()` throw only when a call decoded no picture and dropped at least one. `decoder.droppedPictures` counts the pictures dropped since the decoder was created, which tells a damaged stream — an IP camera over RTSP, a live source joined mid-stream — from a healthy one. Dropped pictures are not reported by `takeSuppressedPictures()`, and one that failed in its slice header has no known POC: a caller that maps output frames onto per-sample timestamps should feed one access unit per call, so that each dropped picture throws on its own sample.
 
 ### Compute-aware ABR primitives
 

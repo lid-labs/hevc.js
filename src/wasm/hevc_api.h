@@ -115,8 +115,10 @@ int hevc_decoder_take_suppressed_pictures(HEVCDecoder* dec, int32_t* out, int ma
 // Pictures dropped since the decoder was created: a picture that fails to
 // decode is dropped, and so are the pictures after it until the next IRAP
 // picture, while the rest of the buffer is decoded. decode and feed fail only
-// when a call decoded no picture and dropped at least one. Saturates at
-// INT_MAX.
+// when a call decoded no picture and dropped at least one. Dropped pictures
+// are not reported as suppressed: a caller that maps frames onto per-sample
+// timestamps feeds one access unit per call, where each one fails. Saturates
+// at INT_MAX.
 int hevc_decoder_get_dropped_picture_count(HEVCDecoder* dec);
 
 #ifdef __cplusplus
