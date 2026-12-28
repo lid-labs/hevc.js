@@ -1,5 +1,12 @@
 # @hevcjs/dashjs-plugin
 
+## 1.1.21
+
+### Patch Changes
+
+- Updated dependencies [[`377a4ac`](https://github.com/lid-labs/hevc.js/commit/377a4ace5add82e2056ed2d5484ac4f5e0aeeedd), [`fbf0394`](https://github.com/lid-labs/hevc.js/commit/fbf03940f35141cf2b519c4be64ab5147e88d221), [`6b649c9`](https://github.com/lid-labs/hevc.js/commit/6b649c9d43daa0d31ce02a5688e04eb01d486911), [`23d6381`](https://github.com/lid-labs/hevc.js/commit/23d6381477bafae83393d9958b1faf350b327e27), [`7dd795d`](https://github.com/lid-labs/hevc.js/commit/7dd795db6bd8fa6d84a68127e2144a6544868b7a), [`4da8d56`](https://github.com/lid-labs/hevc.js/commit/4da8d560a63374e53d9ca32a189feca5c7c866a8), [`a67a3f1`](https://github.com/lid-labs/hevc.js/commit/a67a3f12209f997d9b075d47b84a661fd85eb409)]:
+  - @hevcjs/core@1.10.0
+
 ## 1.1.20
 
 ### Patch Changes

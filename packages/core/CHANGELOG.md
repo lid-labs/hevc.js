@@ -1,5 +1,25 @@
 # @hevcjs/core
 
+## 1.10.0
+
+### Minor Changes
+
+- [#453](https://github.com/lid-labs/hevc.js/pull/453) [`6b649c9`](https://github.com/lid-labs/hevc.js/commit/6b649c9d43daa0d31ce02a5688e04eb01d486911) Thanks [@privaloops](https://github.com/privaloops)! - Keep a transcoded segment at its source length when the H.264 encoder drops frames. Chrome's hardware encoder on macOS returns fewer chunks than frames in realtime mode at tight bitrates, with no error ([#442](https://github.com/lid-labs/hevc.js/issues/442)). Chunks are now paired with their frames by timestamp instead of by index, so the picture before a dropped frame holds the screen in its place instead of every later sample shifting by one slot. Drops are logged, and counted in a new optional `droppedFrames` field of `SegmentPerfStat`.
+
+- [#462](https://github.com/lid-labs/hevc.js/pull/462) [`4da8d56`](https://github.com/lid-labs/hevc.js/commit/4da8d560a63374e53d9ca32a189feca5c7c866a8) Thanks [@privaloops](https://github.com/privaloops)! - A picture that fails to decode no longer discards the whole buffer passed to `decode()` or `feed()`: it is dropped, the pictures after it are skipped until the next IRAP picture, and the rest of the buffer is decoded ([#459](https://github.com/lid-labs/hevc.js/issues/459)). A call throws only when it decoded no picture and dropped at least one. New `HEVCDecoder.droppedPictures` (and `hevc_decoder_get_dropped_picture_count()` in the C API) counts the dropped pictures, to tell a damaged stream from a healthy one.
+
+### Patch Changes
+
+- [#460](https://github.com/lid-labs/hevc.js/pull/460) [`377a4ac`](https://github.com/lid-labs/hevc.js/commit/377a4ace5add82e2056ed2d5484ac4f5e0aeeedd) Thanks [@privaloops](https://github.com/privaloops)! - Clamp substream seeks to the end of the slice data. Entry point offsets past the data could wrap on the WASM build's 32-bit `size_t` and make the bitstream reader load up to 8 bytes from outside its buffer; such seeks now stop at the end, as on a truncated stream.
+
+- [#445](https://github.com/lid-labs/hevc.js/pull/445) [`fbf0394`](https://github.com/lid-labs/hevc.js/commit/fbf03940f35141cf2b519c4be64ab5147e88d221) Thanks [@privaloops](https://github.com/privaloops)! - Transcoding 8-bit HEVC no longer widens every sample to 16 bits and back before H.264 encoding: the decoder copies 8-bit pictures straight into the I420 buffer the encoder hands to `VideoFrame`. About 15 to 20% less time per frame at 720p and 1080p on Chromium. The public API is unchanged.
+
+- [#455](https://github.com/lid-labs/hevc.js/pull/455) [`23d6381`](https://github.com/lid-labs/hevc.js/commit/23d6381477bafae83393d9958b1faf350b327e27) Thanks [@privaloops](https://github.com/privaloops)! - Try the H.264 encoder's `quality` latency mode before `realtime`. On an Apple M4 Pro, Chrome 159 and Safari 27.2 dropped frames silently in `realtime` at low bitrates, and never in `quality`, which encoded as fast or faster ([#442](https://github.com/lid-labs/hevc.js/issues/442)). `realtime` remains the fallback for a backend that refuses `quality`.
+
+- [#458](https://github.com/lid-labs/hevc.js/pull/458) [`7dd795d`](https://github.com/lid-labs/hevc.js/commit/7dd795db6bd8fa6d84a68127e2144a6544868b7a) Thanks [@privaloops](https://github.com/privaloops)! - Reject PPS, SPS and slice header values outside the ranges H.265 sets for them. A malformed or crafted stream could make the decoder read or write outside its buffers (merge candidate list, tile scan tables, dequantisation tables); such parameter sets and slices are now rejected. Valid streams are unaffected (JCT-VC conformance 147/147).
+
+- [#461](https://github.com/lid-labs/hevc.js/pull/461) [`a67a3f1`](https://github.com/lid-labs/hevc.js/commit/a67a3f12209f997d9b075d47b84a661fd85eb409) Thanks [@privaloops](https://github.com/privaloops)! - Put deadlines on WebCodecs awaits. The encoder's capability probes reject after 5 s with a `WebCodecsTimeoutError`, `checkSupport()` then returns `false`, and `H264Encoder.flush()` rejects once the encoder has returned no chunk for 10 s, so a stuck `VideoEncoder` fails the segment instead of freezing playback with no error ([#454](https://github.com/lid-labs/hevc.js/issues/454)). In the Shaka plugin, a failed transmux rejects with a `shaka.util.Error` (`TRANSMUXING_FAILED`), with the segment URI and the original error as data.
+
 ## 1.9.3
 
 ### Patch Changes
