@@ -26,6 +26,8 @@
 
 由一名开发者在 AI 协助下用 8 天构建完成 — [阅读完整故事](https://www.developpement.ai/blog/hevcjs-decodeur-h265-navigateur-wasm)。
 
+姊妹项目:[av2.js](https://av2js.dev) 由同一作者开发,将同样的思路用于 AV2。
+
 ## 采用情况
 
 - **dash.js** — hevc.js 已作为官方 [HEVC 播放示例](https://github.com/Dash-Industry-Forum/dash.js/pull/5028) 收录于 dash.js(5.2.1+)。

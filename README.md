@@ -26,6 +26,8 @@ A from-scratch HEVC decoder written in C++17, compiled to WebAssembly, with drop
 
 Built in 8 days by one developer, assisted by AI — [read the story](https://www.developpement.ai/blog/hevcjs-decodeur-h265-navigateur-wasm).
 
+Sister project: [av2.js](https://av2js.dev) applies the same approach to AV2, by the same author.
+
 ## Adoption
 
 - **dash.js** — hevc.js ships as an official [HEVC playback sample](https://github.com/Dash-Industry-Forum/dash.js/pull/5028) in dash.js (5.2.1+).
