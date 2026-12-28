@@ -34,6 +34,17 @@ type ShakaStream = any;
 type ShakaSegmentReference = any;
 
 /**
+ * The `shaka.util.Error` class, as far as this transmuxer uses it: Shaka's
+ * own transmuxers reject with one, and players branch on its `code`.
+ */
+export interface ShakaErrorClass {
+  new (severity: number, category: number, code: number, ...data: unknown[]): Error;
+  Severity?: { CRITICAL?: number };
+  Category?: { MEDIA?: number };
+  Code?: { TRANSMUXING_FAILED?: number };
+}
+
+/**
  * Return type of `HevcTransmuxer.transmux`. Compatible with both Shaka 4.x
  * (which expects a raw `Uint8Array` and passes it straight to MSE) and 5+
  * (which checks `ArrayBuffer.isView` and falls back to `{data, init}`
@@ -91,9 +102,17 @@ export class HevcTransmuxer {
   private lastHevcInitBytes_: Uint8Array | null = null;
   private cachedH264Init_: Uint8Array | null = null;
 
-  constructor(mimeType: string, config: HevcTransmuxerConfig = {}) {
+  private readonly shakaError_: ShakaErrorClass | undefined;
+
+  /**
+   * @param shakaError `shaka.util.Error`, passed by `registerHevcTransmuxer`.
+   *   When given, a failed transmux rejects with a `TRANSMUXING_FAILED`
+   *   Shaka error; without it, the original error is rethrown as is.
+   */
+  constructor(mimeType: string, config: HevcTransmuxerConfig = {}, shakaError?: ShakaErrorClass) {
     this.originalMimeType_ = mimeType;
     this.transcoderConfig_ = config;
+    this.shakaError_ = shakaError;
   }
 
   destroy(): void {
@@ -153,6 +172,36 @@ export class HevcTransmuxer {
     reference: ShakaSegmentReference,
     _duration: number,
     _contentType: string,
+  ): Promise<TransmuxOutput> {
+    try {
+      return await this.transmuxSegment_(data, reference);
+    } catch (error) {
+      throw this.toShakaError_(error, reference);
+    }
+  }
+
+  /**
+   * What Shaka's built-in transmuxers reject with (`aac_transmuxer.js`):
+   * CRITICAL / MEDIA / TRANSMUXING_FAILED (3018), `data[0]` the segment URI.
+   * The original error follows as `data[1]`. A plain `Error` reached the
+   * player's `error` event with no `code` nor `category` (#454).
+   */
+  private toShakaError_(error: unknown, reference: ShakaSegmentReference): unknown {
+    const ShakaError = this.shakaError_;
+    const severity = ShakaError?.Severity?.CRITICAL;
+    const category = ShakaError?.Category?.MEDIA;
+    const code = ShakaError?.Code?.TRANSMUXING_FAILED;
+    if (!ShakaError || severity === undefined || category === undefined || code === undefined) {
+      return error;
+    }
+    if (error instanceof ShakaError) return error;
+    const uri: string | null = reference?.getUris?.()?.[0] ?? null;
+    return new ShakaError(severity, category, code, uri, error);
+  }
+
+  private async transmuxSegment_(
+    data: BufferSource,
+    reference: ShakaSegmentReference,
   ): Promise<TransmuxOutput> {
     const bytes = toUint8(data);
     const isInit = reference == null || isInitSegment(bytes);

@@ -328,3 +328,58 @@ describe("registerHevcTransmuxer", () => {
     expect(callArg).not.toHaveProperty("adaptiveCompute");
   });
 });
+
+// #454: Shaka's own transmuxers reject with a shaka.util.Error; a plain Error
+// reached the player's error event with no code nor category.
+describe("transmux failures", () => {
+  class FakeShakaError extends Error {
+    static Severity = { RECOVERABLE: 1, CRITICAL: 2 };
+    static Category = { MEDIA: 3 };
+    static Code = { TRANSMUXING_FAILED: 3018 };
+    data: unknown[];
+    constructor(public severity: number, public category: number, public code: number, ...data: unknown[]) {
+      super(`Shaka Error ${code}`);
+      this.data = data;
+    }
+  }
+
+  const MEDIA_SEGMENT = new Uint8Array([0, 0, 0, 8, 0x6d, 0x6f, 0x6f, 0x66]); // moof
+  const reference = { getUris: () => ["https://cdn.example/seg-7.m4s"] };
+
+  async function failingTransmuxer(shaka: MockShaka & { util?: unknown }, cause: Error) {
+    registerHevcTransmuxer(shaka);
+    const factory = shaka.transmuxer!.TransmuxerEngine!.registerTransmuxer.mock.calls[0]![1] as
+      () => HevcTransmuxer;
+    const { SegmentTranscoder } = await import("@hevcjs/core");
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (SegmentTranscoder as any).mockImplementation(function () {
+      return {
+        init: vi.fn().mockResolvedValue(undefined),
+        prepareInit: vi.fn(),
+        processMediaSegment: vi.fn().mockRejectedValue(cause),
+        destroy: vi.fn(),
+      };
+    });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    return factory().transmux(MEDIA_SEGMENT, null, reference, 0, "video");
+  }
+
+  it("rejects with TRANSMUXING_FAILED, the segment URI and the original error", async () => {
+    const cause = new Error("WebCodecs VideoEncoder flush() did not answer within 10 s");
+    const shaka = { ...buildShakaMock(), util: { Error: FakeShakaError } };
+    const rejection = await failingTransmuxer(shaka, cause).catch((e: unknown) => e);
+    expect(rejection).toBeInstanceOf(FakeShakaError);
+    expect(rejection).toMatchObject({
+      severity: 2,
+      category: 3,
+      code: 3018,
+      data: ["https://cdn.example/seg-7.m4s", cause],
+    });
+  });
+
+  it("rethrows the original error when shaka.util.Error is not available", async () => {
+    const cause = new Error("decode failed");
+    const rejection = await failingTransmuxer(buildShakaMock(), cause).catch((e: unknown) => e);
+    expect(rejection).toBe(cause);
+  });
+});

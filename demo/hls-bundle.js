@@ -10783,6 +10783,31 @@ var HevcHls = (() => {
     }
     return i420;
   }
+  var LEVELS = {
+    debug: 0,
+    info: 1,
+    warn: 2,
+    error: 3,
+    silent: 4
+  };
+  var currentLevel = "info";
+  function setLogLevel(level) {
+    currentLevel = level;
+  }
+  var log = {
+    debug: (...args) => {
+      if (LEVELS[currentLevel] <= LEVELS.debug) console.log("[hevc.js]", ...args);
+    },
+    info: (...args) => {
+      if (LEVELS[currentLevel] <= LEVELS.info) console.log("[hevc.js]", ...args);
+    },
+    warn: (...args) => {
+      if (LEVELS[currentLevel] <= LEVELS.warn) console.warn("[hevc.js]", ...args);
+    },
+    error: (...args) => {
+      if (LEVELS[currentLevel] <= LEVELS.error) console.error("[hevc.js]", ...args);
+    }
+  };
   function pickH264Codec(w, h) {
     const pixels = w * h;
     if (pixels > 2073600) return "avc1.640033";
@@ -10794,6 +10819,41 @@ var HevcHls = (() => {
   var PROBE_HEIGHT = 720;
   var refusedLatencyModes = /* @__PURE__ */ new Set();
   var latencyValidation = null;
+  var PROBE_TIMEOUT_MS = 5e3;
+  var STALL_TIMEOUT_MS = 1e4;
+  var TIMEOUT_ERROR = "WebCodecsTimeoutError";
+  function timeoutError(what, ms) {
+    const error = new Error(
+      `WebCodecs VideoEncoder ${what} did not answer within ${ms / 1e3} s; restarting the browser may help`
+    );
+    error.name = TIMEOUT_ERROR;
+    return error;
+  }
+  function isTimeout(error) {
+    return error instanceof Error && error.name === TIMEOUT_ERROR;
+  }
+  async function withDeadline(promise, ms, what) {
+    promise.catch(() => {
+    });
+    let timer;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise((_, reject) => {
+          const arm = () => {
+            const due = Date.now() + ms;
+            timer = setTimeout(() => {
+              if (Date.now() - due > 1e3) arm();
+              else reject(timeoutError(what, ms));
+            }, ms);
+          };
+          arm();
+        })
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   function describeError(error) {
     return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
   }
@@ -10809,9 +10869,10 @@ var HevcHls = (() => {
         }
       });
       encoder.configure(config);
-      await encoder.flush();
+      await withDeadline(encoder.flush(), PROBE_TIMEOUT_MS, "flush()");
       return encoder.state === "configured" && callbackError === null;
-    } catch {
+    } catch (error) {
+      if (isTimeout(error)) throw error;
       return false;
     } finally {
       try {
@@ -10837,6 +10898,7 @@ var HevcHls = (() => {
     constructor(config) {
       this._codecDescription = null;
       this._error = null;
+      this._lastOutputAt = 0;
       this.onChunk = null;
       this.onCodecDescription = null;
       this._width = config.width;
@@ -10921,12 +10983,39 @@ var HevcHls = (() => {
      * every caller already awaits.
      */
     async flush() {
+      let timer;
+      const stalled = new Promise((_, reject) => {
+        this._lastOutputAt = Date.now();
+        const arm = (delay) => {
+          const due = Date.now() + delay;
+          timer = setTimeout(() => {
+            if (Date.now() - due > 1e3) this._lastOutputAt = Date.now();
+            const idle = Date.now() - this._lastOutputAt;
+            if (idle >= STALL_TIMEOUT_MS) reject(timeoutError("flush()", STALL_TIMEOUT_MS));
+            else arm(STALL_TIMEOUT_MS - idle);
+          }, delay);
+        };
+        arm(STALL_TIMEOUT_MS);
+      });
+      const flushed = this._encoder.flush();
+      flushed.catch(() => {
+      });
       try {
-        await this._encoder.flush();
+        await Promise.race([flushed, stalled]);
       } catch (error) {
+        if (isTimeout(error)) {
+          this._error = error;
+          try {
+            this._encoder.close();
+          } catch {
+          }
+          throw error;
+        }
         throw new Error(
           `VideoEncoder.flush() failed in latencyMode "${this._latencyMode}": ${describeError(this._error ?? error)}`
         );
+      } finally {
+        clearTimeout(timer);
       }
       if (this._error) {
         throw new Error(
@@ -10936,7 +11025,7 @@ var HevcHls = (() => {
     }
     /** Close the encoder and release resources */
     close() {
-      this._encoder.close();
+      if (this._encoder.state !== "closed") this._encoder.close();
     }
     /** Check if VideoEncoder is supported in the current environment */
     static isSupported() {
@@ -10957,7 +11046,12 @@ var HevcHls = (() => {
     static async checkSupport(options) {
       if (typeof VideoEncoder === "undefined") return false;
       if (typeof VideoEncoder.isConfigSupported !== "function") return false;
-      return await _H264Encoder.validateLatencyModes(options) !== null;
+      try {
+        return await _H264Encoder.validateLatencyModes(options) !== null;
+      } catch (error) {
+        log.warn(describeError(error));
+        return false;
+      }
     }
     /**
      * Resolve which latency mode this backend really encodes in, and remember
@@ -10967,6 +11061,9 @@ var HevcHls = (() => {
      * constructor is synchronous and cannot run this check itself, which is
      * exactly how #406 shipped. Repeat calls return the first result — the
      * memo is a promise, so concurrent callers share one validation.
+     *
+     * Rejects, without remembering it, when a probe gets no answer within 5 s
+     * (#454): WebCodecs is then stuck, and the remaining modes are not tried.
      */
     static async validateLatencyModes(options) {
       if (typeof VideoEncoder === "undefined") return null;
@@ -10978,22 +11075,31 @@ var HevcHls = (() => {
           const config = buildEncoderConfig(width, height, fps, options?.bitrate, latencyMode);
           if (typeof VideoEncoder.isConfigSupported === "function") {
             try {
-              const result = await VideoEncoder.isConfigSupported(config);
+              const result = await withDeadline(
+                VideoEncoder.isConfigSupported(config),
+                PROBE_TIMEOUT_MS,
+                "isConfigSupported()"
+              );
               if (result.supported !== true) {
                 refusedLatencyModes.add(latencyMode);
                 continue;
               }
-            } catch {
+            } catch (error) {
+              if (isTimeout(error)) throw error;
             }
           }
           if (await probeLatencyMode(config)) return latencyMode;
           refusedLatencyModes.add(latencyMode);
         }
         return null;
-      })());
+      })().catch((error) => {
+        latencyValidation = null;
+        throw error;
+      }));
       return latencyValidation;
     }
     _handleOutput(chunk, metadata) {
+      this._lastOutputAt = Date.now();
       if (metadata?.decoderConfig?.description && !this._codecDescription) {
         const desc = metadata.decoderConfig.description;
         if (desc instanceof ArrayBuffer) {
@@ -11014,31 +11120,6 @@ var HevcHls = (() => {
         isKeyframe: chunk.type === "key"
       };
       this.onChunk?.(encoded);
-    }
-  };
-  var LEVELS = {
-    debug: 0,
-    info: 1,
-    warn: 2,
-    error: 3,
-    silent: 4
-  };
-  var currentLevel = "info";
-  function setLogLevel(level) {
-    currentLevel = level;
-  }
-  var log = {
-    debug: (...args) => {
-      if (LEVELS[currentLevel] <= LEVELS.debug) console.log("[hevc.js]", ...args);
-    },
-    info: (...args) => {
-      if (LEVELS[currentLevel] <= LEVELS.info) console.log("[hevc.js]", ...args);
-    },
-    warn: (...args) => {
-      if (LEVELS[currentLevel] <= LEVELS.warn) console.warn("[hevc.js]", ...args);
-    },
-    error: (...args) => {
-      if (LEVELS[currentLevel] <= LEVELS.error) console.error("[hevc.js]", ...args);
     }
   };
   var FMP4Demuxer = class {
@@ -11764,11 +11845,14 @@ var HevcHls = (() => {
       };
       warmup.onChunk = () => {
       };
-      warmup.encode(blackFrame, 0, true);
-      await warmup.flush();
+      try {
+        warmup.encode(blackFrame, 0, true);
+        await warmup.flush();
+      } finally {
+        warmup.close();
+      }
       const avcC = warmup.codecDescription;
       const codec = warmup.codec;
-      warmup.close();
       if (!avcC) {
         throw new Error("prepareInit: encoder produced no avcC after warmup");
       }

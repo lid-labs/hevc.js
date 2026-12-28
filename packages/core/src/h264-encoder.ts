@@ -6,6 +6,7 @@
 
 import type { DecodedFrame, HEVCFrame } from "./types.js";
 import { toI420 } from "./i420.js";
+import { log } from "./log.js";
 
 export interface H264EncoderConfig {
   width: number;
@@ -96,6 +97,61 @@ export function __resetLatencyValidation(): void {
   latencyValidation = null;
 }
 
+/**
+ * How long a capability probe may take. An empty flush and
+ * isConfigSupported() answer in milliseconds; Safari on an iPhone 16 was seen
+ * answering neither, ever, until it was restarted (#454).
+ */
+const PROBE_TIMEOUT_MS = 5_000;
+
+/**
+ * How long flush() may go without the encoder returning a chunk. Not a
+ * deadline on the whole flush: a long 4K segment on a slow device legitimately
+ * takes seconds, while a stuck encoder returns nothing at all.
+ */
+const STALL_TIMEOUT_MS = 10_000;
+
+const TIMEOUT_ERROR = "WebCodecsTimeoutError";
+
+function timeoutError(what: string, ms: number): Error {
+  const error = new Error(
+    `WebCodecs VideoEncoder ${what} did not answer within ${ms / 1000} s; restarting the browser may help`,
+  );
+  error.name = TIMEOUT_ERROR;
+  return error;
+}
+
+function isTimeout(error: unknown): boolean {
+  return error instanceof Error && error.name === TIMEOUT_ERROR;
+}
+
+/** Reject with a timeout error if `promise` has not settled within `ms`. */
+async function withDeadline<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  // The losing promise may still reject later: handled, so it is not reported
+  // as an unhandled rejection.
+  promise.catch(() => { /* settled after the deadline */ });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        const arm = () => {
+          const due = Date.now() + ms;
+          timer = setTimeout(() => {
+            // Fired well after it was due: the page was suspended, so the
+            // probe had no chance to answer. Give it a full delay again.
+            if (Date.now() - due > 1_000) arm();
+            else reject(timeoutError(what, ms));
+          }, ms);
+        };
+        arm();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function describeError(error: unknown): string {
   return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 }
@@ -104,8 +160,9 @@ function describeError(error: unknown): string {
  * Does this configuration actually encode? `configure()` returning is not an
  * answer (see LATENCY_MODES); the empty `flush()` is, and it costs no frame.
  *
- * Everything is caught: this feeds a memoised promise, and a rejection there
- * would be remembered for the lifetime of the realm.
+ * Everything but a timeout is caught. A timeout says nothing about the mode,
+ * only that WebCodecs is not answering, so it ends the whole validation
+ * instead of counting as a refusal.
  */
 async function probeLatencyMode(config: VideoEncoderConfig): Promise<boolean> {
   let callbackError: Error | null = null;
@@ -116,9 +173,10 @@ async function probeLatencyMode(config: VideoEncoderConfig): Promise<boolean> {
       error: (e) => { callbackError = e as Error; },
     });
     encoder.configure(config);
-    await encoder.flush();
+    await withDeadline(encoder.flush(), PROBE_TIMEOUT_MS, "flush()");
     return encoder.state === "configured" && callbackError === null;
-  } catch {
+  } catch (error) {
+    if (isTimeout(error)) throw error;
     return false;
   } finally {
     // The probe encoder is a throwaway either way; a refusal may have closed
@@ -161,6 +219,8 @@ export class H264Encoder {
   private _codecDescription: Uint8Array | null = null;
   /** Set by the encoder's error callback; surfaced by flush() and encode(). */
   private _error: Error | null = null;
+  /** When the encoder last returned a chunk, for flush()'s stall check. */
+  private _lastOutputAt = 0;
 
   /** Callback invoked for each encoded chunk */
   onChunk: ((chunk: EncodedChunk) => void) | null = null;
@@ -270,12 +330,42 @@ export class H264Encoder {
    * every caller already awaits.
    */
   async flush(): Promise<void> {
+    // Rejects once the encoder has returned no chunk for STALL_TIMEOUT_MS:
+    // a stuck VideoEncoder never resolves flush() nor calls back (#454).
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stalled = new Promise<never>((_, reject) => {
+      this._lastOutputAt = Date.now();
+      const arm = (delay: number) => {
+        const due = Date.now() + delay;
+        timer = setTimeout(() => {
+          // A timer firing well after it was due means the page was suspended
+          // (iOS in the background), and the encoder with it: start over
+          // rather than count the suspension as a stall.
+          if (Date.now() - due > 1_000) this._lastOutputAt = Date.now();
+          const idle = Date.now() - this._lastOutputAt;
+          if (idle >= STALL_TIMEOUT_MS) reject(timeoutError("flush()", STALL_TIMEOUT_MS));
+          else arm(STALL_TIMEOUT_MS - idle);
+        }, delay);
+      };
+      arm(STALL_TIMEOUT_MS);
+    });
+    const flushed = this._encoder.flush();
+    flushed.catch(() => { /* may settle after a stall */ });
     try {
-      await this._encoder.flush();
+      await Promise.race([flushed, stalled]);
     } catch (error) {
+      if (isTimeout(error)) {
+        // encode() refuses from now on, as after an asynchronous failure, and
+        // the stuck encoder is released rather than kept until destroy()
+        this._error = error as Error;
+        try { this._encoder.close(); } catch { /* already closed */ }
+        throw error;
+      }
       throw new Error(
         `VideoEncoder.flush() failed in latencyMode "${this._latencyMode}": ${describeError(this._error ?? error)}`,
       );
+    } finally {
+      clearTimeout(timer);
     }
     if (this._error) {
       throw new Error(
@@ -286,7 +376,9 @@ export class H264Encoder {
 
   /** Close the encoder and release resources */
   close(): void {
-    this._encoder.close();
+    // flush() may already have closed a stuck encoder, and closing a closed
+    // VideoEncoder throws
+    if (this._encoder.state !== "closed") this._encoder.close();
   }
 
   /** Check if VideoEncoder is supported in the current environment */
@@ -315,7 +407,14 @@ export class H264Encoder {
     if (typeof VideoEncoder === "undefined") return false;
     if (typeof VideoEncoder.isConfigSupported !== "function") return false;
 
-    return (await H264Encoder.validateLatencyModes(options)) !== null;
+    try {
+      return (await H264Encoder.validateLatencyModes(options)) !== null;
+    } catch (error) {
+      // A WebCodecs that does not answer cannot transcode: report it as
+      // unsupported, so the plugins do not install a pipeline that would hang
+      log.warn(describeError(error));
+      return false;
+    }
   }
 
   /**
@@ -326,6 +425,9 @@ export class H264Encoder {
    * constructor is synchronous and cannot run this check itself, which is
    * exactly how #406 shipped. Repeat calls return the first result — the
    * memo is a promise, so concurrent callers share one validation.
+   *
+   * Rejects, without remembering it, when a probe gets no answer within 5 s
+   * (#454): WebCodecs is then stuck, and the remaining modes are not tried.
    */
   static async validateLatencyModes(options?: {
     width?: number;
@@ -345,12 +447,15 @@ export class H264Encoder {
 
         if (typeof VideoEncoder.isConfigSupported === "function") {
           try {
-            const result = await VideoEncoder.isConfigSupported(config);
+            const result = await withDeadline(
+              VideoEncoder.isConfigSupported(config), PROBE_TIMEOUT_MS, "isConfigSupported()",
+            );
             if (result.supported !== true) {
               refusedLatencyModes.add(latencyMode);
               continue;
             }
-          } catch {
+          } catch (error) {
+            if (isTimeout(error)) throw error;
             // Malformed-config rejections land here; let the real configure()
             // answer rather than concluding from this.
           }
@@ -360,12 +465,18 @@ export class H264Encoder {
         refusedLatencyModes.add(latencyMode);
       }
       return null;
-    })();
+    })().catch((error: unknown) => {
+      // Not remembered: a timeout says WebCodecs was not answering then, and a
+      // later call (after a browser restart, say) may get an answer
+      latencyValidation = null;
+      throw error;
+    });
 
     return latencyValidation;
   }
 
   private _handleOutput(chunk: EncodedVideoChunk, metadata?: EncodedVideoChunkMetadata): void {
+    this._lastOutputAt = Date.now();
     // Capture codec description (avcC) from first chunk with decoderConfig
     if (metadata?.decoderConfig?.description && !this._codecDescription) {
       const desc = metadata.decoderConfig.description;

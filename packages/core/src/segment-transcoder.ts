@@ -218,12 +218,15 @@ export class SegmentTranscoder {
     };
 
     warmup.onChunk = () => { /* warmup discard */ };
-    warmup.encode(blackFrame, 0, true);
-    await warmup.flush();
+    try {
+      warmup.encode(blackFrame, 0, true);
+      await warmup.flush();
+    } finally {
+      warmup.close();
+    }
 
     const avcC = warmup.codecDescription;
     const codec = warmup.codec;
-    warmup.close();
 
     if (!avcC) {
       throw new Error("prepareInit: encoder produced no avcC after warmup");

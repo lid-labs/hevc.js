@@ -109,6 +109,7 @@ Shaka exposes a `TransmuxerEngine` that lets plugins convert one container/codec
 1. `registerHevcTransmuxer(shaka)` calls `shaka.transmuxer.TransmuxerEngine.registerTransmuxer()` for `video/mp4; codecs="hev1"` and `hvc1`.
 2. When Shaka encounters HEVC content it can't play natively, it instantiates `HevcTransmuxer` and feeds it segments via `transmux(data, stream, reference, duration)`.
 3. The transmuxer decodes HEVC via `@hevcjs/core` (WASM) and re-encodes to H.264 via WebCodecs, returning an MSE-ready fMP4 segment.
+4. A segment that fails to transcode rejects with a `shaka.util.Error` (`CRITICAL`, `MEDIA`, `TRANSMUXING_FAILED` = 3018), as Shaka's built-in transmuxers do: `error.data[0]` is the segment URI and `error.data[1]` the original error (with `workerUrl`, an `Error` carrying its message). A WebCodecs encoder that stops answering fails the segment after 10 s without output, instead of stalling playback with no error.
 
 ## Requirements
 

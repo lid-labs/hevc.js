@@ -60,7 +60,7 @@ import { attachShakaComputeAware } from "./compute-aware.js";
 import type { ShakaComputeAwareOptions } from "./compute-aware.js";
 
 export { HevcTransmuxer } from "./transmuxer.js";
-export type { TransmuxOutput, HevcTransmuxerConfig } from "./transmuxer.js";
+export type { TransmuxOutput, HevcTransmuxerConfig, ShakaErrorClass } from "./transmuxer.js";
 export { attachShakaComputeAware } from "./compute-aware.js";
 export type { ShakaComputeAwareOptions } from "./compute-aware.js";
 export { recommendedBufferConfig, recommendedPlayerConfig } from "./buffer-config.js";
@@ -168,7 +168,7 @@ export function registerHevcTransmuxer(
   for (const mimeType of HEVC_MIME_TYPES) {
     engine.registerTransmuxer(
       mimeType,
-      () => new HevcTransmuxer(mimeType, transmuxerConfig),
+      () => new HevcTransmuxer(mimeType, transmuxerConfig, shaka.util?.Error),
       priority,
     );
   }
