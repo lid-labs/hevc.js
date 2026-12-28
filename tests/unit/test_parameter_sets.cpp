@@ -352,6 +352,8 @@ struct SpsFields {
     bool long_term_present = false;
     uint32_t num_lt_sps = 0;
     bool vui_with_hrd = false;
+    uint32_t max_dec_pic_buffering_minus1 = 1;
+    uint32_t max_num_reorder_pics = 0;
 };
 
 // Mirrors the exact read order of SPS::parse for a Main-profile SPS
@@ -380,7 +382,9 @@ static std::vector<uint8_t> build_sps_rbsp(const SpsFields& f) {
     w.put_ue(0);                            // bit_depth_chroma_minus8
     w.put_ue(4);                            // log2_max_pic_order_cnt_lsb_minus4
     w.put_bit(1);                           // sps_sub_layer_ordering_info_present_flag
-    w.put_ue(1); w.put_ue(0); w.put_ue(0);  // ordering info, layer 0
+    w.put_ue(f.max_dec_pic_buffering_minus1);  // ordering info, layer 0
+    w.put_ue(f.max_num_reorder_pics);
+    w.put_ue(0);                            // max_latency_increase_plus1
     w.put_ue(f.log2_min_cb_minus3);
     w.put_ue(f.log2_diff_cb);
     w.put_ue(0);                            // log2_min_luma_transform_block_size_minus2
@@ -759,4 +763,419 @@ TEST(ScalingListValidation, RejectsOutOfRangeDcCoef) {
     w.put_bit(1);    // scaling_list_pred_mode_flag, sizeId 2, matrixId 0
     w.put_se(-8);    // scaling_list_dc_coef_minus8 — must be in -7..247
     EXPECT_FALSE(parse_scaling_list_bytes(w.finish()));
+}
+
+// ---- PPS and slice header range validation (§7.4.3.3.1, §7.4.7) ----
+// Each field below indexes a table, sizes a buffer or feeds a shift once
+// parsed: out of range, it read or wrote outside them.
+
+struct PpsFields {
+    int32_t init_qp_minus26 = 0;
+    bool cu_qp_delta = false;
+    uint32_t diff_cu_qp_delta_depth = 0;
+    int32_t cb_qp_offset = 0;
+    int32_t cr_qp_offset = 0;
+    bool tiles = false;
+    uint32_t tile_cols_minus1 = 0;
+    uint32_t tile_rows_minus1 = 0;
+    bool uniform = true;
+    std::vector<uint32_t> col_width_minus1;
+    std::vector<uint32_t> row_height_minus1;
+    bool deblock_control = false;
+    int32_t beta_offset_div2 = 0;
+    int32_t tc_offset_div2 = 0;
+    uint32_t log2_parallel_merge_level_minus2 = 0;
+};
+
+// Mirrors the read order of PPS::parse
+static std::vector<uint8_t> build_pps_rbsp(const PpsFields& f) {
+    BitWriter w;
+    w.put_ue(0); w.put_ue(0);               // pps id, sps id
+    w.put_bit(0); w.put_bit(0);             // dependent slices, output_flag_present
+    w.put_bits(0, 3);                       // num_extra_slice_header_bits
+    w.put_bit(0); w.put_bit(0);             // sign data hiding, cabac_init_present
+    w.put_ue(0); w.put_ue(0);               // num_ref_idx defaults
+    w.put_se(f.init_qp_minus26);
+    w.put_bit(0); w.put_bit(0);             // constrained intra, transform skip
+    w.put_bit(f.cu_qp_delta ? 1 : 0);
+    if (f.cu_qp_delta) w.put_ue(f.diff_cu_qp_delta_depth);
+    w.put_se(f.cb_qp_offset); w.put_se(f.cr_qp_offset);
+    w.put_bit(0);                           // slice chroma qp offsets present
+    w.put_bit(0); w.put_bit(0); w.put_bit(0);  // weighted pred/bipred, transquant bypass
+    w.put_bit(f.tiles ? 1 : 0);
+    w.put_bit(0);                           // entropy_coding_sync
+    if (f.tiles) {
+        w.put_ue(f.tile_cols_minus1); w.put_ue(f.tile_rows_minus1);
+        w.put_bit(f.uniform ? 1 : 0);
+        if (!f.uniform) {
+            for (uint32_t v : f.col_width_minus1) w.put_ue(v);
+            for (uint32_t v : f.row_height_minus1) w.put_ue(v);
+        }
+        w.put_bit(1);                       // loop_filter_across_tiles
+    }
+    w.put_bit(1);                           // loop_filter_across_slices
+    w.put_bit(f.deblock_control ? 1 : 0);
+    if (f.deblock_control) {
+        w.put_bit(0); w.put_bit(0);         // override enabled, disabled
+        w.put_se(f.beta_offset_div2); w.put_se(f.tc_offset_div2);
+    }
+    w.put_bit(0); w.put_bit(0);             // scaling list, lists modification
+    w.put_ue(f.log2_parallel_merge_level_minus2);
+    w.put_bit(0); w.put_bit(0);             // header extension, pps extension
+    return w.finish();
+}
+
+static bool parse_pps(const PpsFields& f, const SPS& sps) {
+    auto bytes = build_pps_rbsp(f);
+    BitstreamReader bs(bytes.data(), bytes.size());
+    PPS pps;
+    return pps.parse(bs, sps);
+}
+
+// 256x128 with 64x64 CTBs: 4x2 CTBs, MinCb 8 (log2_diff_cb = 3)
+static SPS tiles_sps() {
+    SpsFields f;
+    f.width = 256;
+    f.height = 128;
+    return make_sps(f);
+}
+
+TEST(PPSValidation, AcceptsValuesAtTheLimits) {
+    SPS sps = tiles_sps();
+    PpsFields f;
+    f.init_qp_minus26 = -26;  // QpBdOffsetY = 0 at 8 bits
+    f.cu_qp_delta = true;
+    f.diff_cu_qp_delta_depth = 3;
+    f.cb_qp_offset = -12;
+    f.cr_qp_offset = 12;
+    f.tiles = true;
+    f.tile_cols_minus1 = 3;
+    f.tile_rows_minus1 = 1;
+    f.uniform = false;
+    f.col_width_minus1 = {0, 0, 0};  // three 1-CTB columns, the last gets 1
+    f.row_height_minus1 = {0};
+    f.deblock_control = true;
+    f.beta_offset_div2 = 6;
+    f.tc_offset_div2 = -6;
+    f.log2_parallel_merge_level_minus2 = 4;  // CtbLog2SizeY - 2
+    EXPECT_TRUE(parse_pps(f, sps));
+    f.init_qp_minus26 = 25;
+    EXPECT_TRUE(parse_pps(f, sps));
+}
+
+TEST(PPSValidation, RejectsInitQpOutOfRange) {
+    SPS sps = tiles_sps();
+    for (int32_t qp : {-27, 26, -1000}) {
+        PpsFields f;
+        f.init_qp_minus26 = qp;
+        EXPECT_FALSE(parse_pps(f, sps)) << "init_qp_minus26=" << qp;
+    }
+}
+
+TEST(PPSValidation, RejectsCuQpDeltaDepthBeyondCtb) {
+    PpsFields f;
+    f.cu_qp_delta = true;
+    f.diff_cu_qp_delta_depth = 4;  // log2_diff_max_min_luma_coding_block_size = 3
+    EXPECT_FALSE(parse_pps(f, tiles_sps()));
+}
+
+TEST(PPSValidation, RejectsChromaQpOffsetOutOfRange) {
+    PpsFields f;
+    f.cb_qp_offset = 13;
+    EXPECT_FALSE(parse_pps(f, tiles_sps()));
+    f.cb_qp_offset = 0;
+    f.cr_qp_offset = -13;
+    EXPECT_FALSE(parse_pps(f, tiles_sps()));
+}
+
+TEST(PPSValidation, RejectsMoreTilesThanCtbs) {
+    SPS sps = tiles_sps();
+    PpsFields f;
+    f.tiles = true;
+    f.tile_cols_minus1 = 4;  // 5 columns for 4 CTBs
+    EXPECT_FALSE(parse_pps(f, sps));
+    f.tile_cols_minus1 = 0;
+    f.tile_rows_minus1 = 2;  // 3 rows for 2 CTBs
+    EXPECT_FALSE(parse_pps(f, sps));
+}
+
+// The last column takes PicWidthInCtbsY minus the others: explicit widths that
+// cover the picture leave it zero or negative, and the tile scan then writes
+// past CtbAddrRsToTs.
+TEST(PPSValidation, RejectsExplicitTileSizesCoveringThePicture) {
+    SPS sps = tiles_sps();
+    PpsFields f;
+    f.tiles = true;
+    f.uniform = false;
+    f.tile_cols_minus1 = 1;
+    f.col_width_minus1 = {3};  // first column 4 CTBs wide, nothing left
+    EXPECT_FALSE(parse_pps(f, sps));
+    f.col_width_minus1 = {0xFFFFFFF0u};
+    EXPECT_FALSE(parse_pps(f, sps));
+    f.tile_cols_minus1 = 0;
+    f.col_width_minus1 = {};
+    f.tile_rows_minus1 = 1;
+    f.row_height_minus1 = {1};  // first row 2 CTBs high, nothing left
+    EXPECT_FALSE(parse_pps(f, sps));
+}
+
+TEST(PPSValidation, RejectsDeblockingOffsetsOutOfRange) {
+    PpsFields f;
+    f.deblock_control = true;
+    f.beta_offset_div2 = 7;
+    EXPECT_FALSE(parse_pps(f, tiles_sps()));
+    f.beta_offset_div2 = 0;
+    f.tc_offset_div2 = -7;
+    EXPECT_FALSE(parse_pps(f, tiles_sps()));
+}
+
+TEST(PPSValidation, RejectsParallelMergeLevelBeyondCtb) {
+    PpsFields f;
+    f.log2_parallel_merge_level_minus2 = 5;  // CtbLog2SizeY = 6
+    EXPECT_FALSE(parse_pps(f, tiles_sps()));
+}
+
+// Slice headers: an IDR I slice of a 64x64 picture, then a P slice with one
+// short-term RPS in the SPS.
+static void put_idr_prefix(BitWriter& w, uint32_t slice_type = 2) {
+    w.put_bit(1);         // first_slice_segment_in_pic_flag
+    w.put_bit(0);         // no_output_of_prior_pics_flag
+    w.put_ue(0);          // slice_pic_parameter_set_id
+    w.put_ue(slice_type);
+}
+
+static void put_p_prefix(BitWriter& w) {
+    w.put_bit(1);         // first_slice_segment_in_pic_flag
+    w.put_ue(0);          // slice_pic_parameter_set_id
+    w.put_ue(1);          // slice_type = P
+    w.put_bits(0, 8);     // slice_pic_order_cnt_lsb
+    w.put_bit(1);         // short_term_ref_pic_set_sps_flag → the single set
+}
+
+static bool parse_slice(BitWriter& w, const SPS& sps, const PPS& pps, NalUnitType type) {
+    auto bytes = w.finish();
+    BitstreamReader bs(bytes.data(), bytes.size());
+    SliceHeader sh;
+    return sh.parse(bs, sps, pps, type, 0);
+}
+
+static SPS p_sps() {
+    SpsFields f;
+    f.num_st_rps = 1;
+    return make_sps(f);
+}
+
+TEST(SliceHeaderValidation, AcceptsIdrSliceAtTheLimits) {
+    SPS sps = make_sps(SpsFields{});
+    PPS pps{};
+    pps.pps_slice_chroma_qp_offsets_present_flag = true;
+    pps.deblocking_filter_override_enabled_flag = true;
+    BitWriter w;
+    put_idr_prefix(w);
+    w.put_se(25);                   // slice_qp_delta → SliceQpY = 51
+    w.put_se(12); w.put_se(-12);    // slice cb/cr qp offsets
+    w.put_bit(1); w.put_bit(0);     // deblocking override, not disabled
+    w.put_se(-6); w.put_se(6);      // beta, tc
+    EXPECT_TRUE(parse_slice(w, sps, pps, NalUnitType::IDR_W_RADL));
+}
+
+TEST(SliceHeaderValidation, RejectsSliceTypeOutOfRange) {
+    SPS sps = make_sps(SpsFields{});
+    PPS pps{};
+    BitWriter w;
+    put_idr_prefix(w, 3);
+    w.put_se(0);
+    EXPECT_FALSE(parse_slice(w, sps, pps, NalUnitType::IDR_W_RADL));
+}
+
+TEST(SliceHeaderValidation, RejectsSliceQpOutOfRange) {
+    SPS sps = make_sps(SpsFields{});
+    PPS pps{};
+    for (int32_t delta : {26, -27, -1000000}) {
+        BitWriter w;
+        put_idr_prefix(w);
+        w.put_se(delta);
+        EXPECT_FALSE(parse_slice(w, sps, pps, NalUnitType::IDR_W_RADL)) << "delta=" << delta;
+    }
+}
+
+TEST(SliceHeaderValidation, RejectsChromaQpOffsetOutOfRange) {
+    SPS sps = make_sps(SpsFields{});
+    PPS pps{};
+    pps.pps_slice_chroma_qp_offsets_present_flag = true;
+    {
+        BitWriter w;
+        put_idr_prefix(w);
+        w.put_se(0);
+        w.put_se(13); w.put_se(0);
+        EXPECT_FALSE(parse_slice(w, sps, pps, NalUnitType::IDR_W_RADL));
+    }
+    {
+        // Each in range, but the sum with the PPS offset is not
+        pps.pps_cr_qp_offset = 10;
+        BitWriter w;
+        put_idr_prefix(w);
+        w.put_se(0);
+        w.put_se(0); w.put_se(5);
+        EXPECT_FALSE(parse_slice(w, sps, pps, NalUnitType::IDR_W_RADL));
+    }
+}
+
+TEST(SliceHeaderValidation, RejectsDeblockingOffsetsOutOfRange) {
+    SPS sps = make_sps(SpsFields{});
+    PPS pps{};
+    pps.deblocking_filter_override_enabled_flag = true;
+    BitWriter w;
+    put_idr_prefix(w);
+    w.put_se(0);
+    w.put_bit(1); w.put_bit(0);
+    w.put_se(7); w.put_se(0);
+    EXPECT_FALSE(parse_slice(w, sps, pps, NalUnitType::IDR_W_RADL));
+}
+
+TEST(SliceHeaderValidation, RejectsEntryPointOffsetLengthBeyond32Bits) {
+    SpsFields f;
+    f.width = 128;  // 2x1 CTBs, so one entry point is allowed
+    SPS sps = make_sps(f);
+    PPS pps{};
+    pps.entropy_coding_sync_enabled_flag = true;
+    BitWriter w;
+    put_idr_prefix(w);
+    w.put_se(0);
+    w.put_ue(1);    // num_entry_point_offsets
+    w.put_ue(32);   // offset_len_minus1 — 0..31
+    EXPECT_FALSE(parse_slice(w, sps, pps, NalUnitType::IDR_W_RADL));
+}
+
+TEST(SliceHeaderValidation, RejectsOversizedHeaderExtension) {
+    SPS sps = make_sps(SpsFields{});
+    PPS pps{};
+    pps.slice_segment_header_extension_present_flag = true;
+    BitWriter w;
+    put_idr_prefix(w);
+    w.put_se(0);
+    w.put_ue(257);  // slice_segment_header_extension_length — 0..256
+    EXPECT_FALSE(parse_slice(w, sps, pps, NalUnitType::IDR_W_RADL));
+}
+
+// five_minus_max_num_merge_cand sizes the merge candidate list: 5 - x, with x
+// read as a ue(v), went negative or wrapped and the list writes ran off the stack.
+TEST(SliceHeaderValidation, RejectsMergeCandidateCountOutOfRange) {
+    SPS sps = p_sps();
+    PPS pps{};
+    for (uint32_t v : {4u, 5u, 6u, 0xFFFFFFFDu}) {
+        BitWriter w;
+        put_p_prefix(w);
+        w.put_bit(0);   // num_ref_idx_active_override_flag
+        w.put_ue(v);    // five_minus_max_num_merge_cand
+        w.put_se(0);    // slice_qp_delta
+        EXPECT_EQ(parse_slice(w, sps, pps, NalUnitType::TRAIL_R), v == 4u) << "value=" << v;
+    }
+}
+
+TEST(SliceHeaderValidation, RejectsCollocatedRefIdxBeyondItsList) {
+    SPS sps = p_sps();
+    sps.sps_temporal_mvp_enabled_flag = true;
+    PPS pps{};
+    for (uint32_t idx : {1u, 2u}) {
+        BitWriter w;
+        put_p_prefix(w);
+        w.put_bit(1);   // slice_temporal_mvp_enabled_flag
+        w.put_bit(1);   // num_ref_idx_active_override_flag
+        w.put_ue(1);    // num_ref_idx_l0_active_minus1 → 2 entries
+        w.put_ue(idx);  // collocated_ref_idx (P: from L0)
+        w.put_ue(0);    // five_minus_max_num_merge_cand
+        w.put_se(0);
+        EXPECT_EQ(parse_slice(w, sps, pps, NalUnitType::TRAIL_R), idx == 1u) << "idx=" << idx;
+    }
+}
+
+// P slice with weighted prediction, one reference, luma and chroma weights
+static bool parse_weighted_p(uint32_t luma_denom, int32_t chroma_delta_denom,
+                             int32_t luma_delta, int32_t luma_offset,
+                             int32_t chroma_delta, int32_t chroma_offset) {
+    SPS sps = p_sps();
+    PPS pps{};
+    pps.weighted_pred_flag = true;
+    BitWriter w;
+    put_p_prefix(w);
+    w.put_bit(0);                   // num_ref_idx_active_override_flag
+    w.put_ue(luma_denom);
+    w.put_se(chroma_delta_denom);
+    w.put_bit(1);                   // luma_weight_l0_flag[0]
+    w.put_bit(1);                   // chroma_weight_l0_flag[0]
+    w.put_se(luma_delta); w.put_se(luma_offset);
+    for (int j = 0; j < 2; j++) { w.put_se(chroma_delta); w.put_se(chroma_offset); }
+    w.put_ue(0);                    // five_minus_max_num_merge_cand
+    w.put_se(0);
+    return parse_slice(w, sps, pps, NalUnitType::TRAIL_R);
+}
+
+TEST(SliceHeaderValidation, WeightTableRanges) {
+    EXPECT_TRUE(parse_weighted_p(7, 0, 127, -128, -128, 511));
+    EXPECT_TRUE(parse_weighted_p(0, 7, -128, 127, 127, -512));
+    EXPECT_FALSE(parse_weighted_p(8, 0, 0, 0, 0, 0));    // luma denom
+    EXPECT_FALSE(parse_weighted_p(7, 1, 0, 0, 0, 0));    // chroma denom 8
+    EXPECT_FALSE(parse_weighted_p(0, -1, 0, 0, 0, 0));   // chroma denom -1
+    EXPECT_FALSE(parse_weighted_p(0, 0, 128, 0, 0, 0));  // luma weight delta
+    EXPECT_FALSE(parse_weighted_p(0, 0, 0, -129, 0, 0)); // luma offset
+    EXPECT_FALSE(parse_weighted_p(0, 0, 0, 0, 128, 0));  // chroma weight delta
+    EXPECT_FALSE(parse_weighted_p(0, 0, 0, 0, 0, 512));  // chroma offset delta
+    EXPECT_FALSE(parse_weighted_p(0, 0, 65536, 0, 0, 0)); // wrapped by int16 narrowing
+}
+
+// The DPB bumps on these values: out of range, decoded pictures piled up
+// without limit before any was output.
+TEST(SPSValidation, RejectsDpbBufferingOutOfRange) {
+    SPS sps;
+    SpsFields f;
+    f.max_dec_pic_buffering_minus1 = 15;  // MaxDpbSize - 1
+    f.max_num_reorder_pics = 15;
+    EXPECT_TRUE(parse_sps_bytes(build_sps_rbsp(f), sps));
+    f.max_dec_pic_buffering_minus1 = 16;
+    EXPECT_FALSE(parse_sps_bytes(build_sps_rbsp(f), sps));
+    f.max_dec_pic_buffering_minus1 = 4;
+    f.max_num_reorder_pics = 5;           // more reordering than buffering
+    EXPECT_FALSE(parse_sps_bytes(build_sps_rbsp(f), sps));
+}
+
+// A PPS is re-parsed against its SPS when that SPS is replaced. The range
+// checks above depend on the SPS, so the re-parse can now fail: the PPS
+// parsed against the old SPS, with tile scan tables sized for the old
+// picture, must not stay active.
+static NalUnit make_nal(NalUnitType type, std::vector<uint8_t> rbsp) {
+    NalUnit nal{};
+    nal.header.nal_unit_type = type;
+    nal.header.nuh_layer_id = 0;
+    nal.header.nuh_temporal_id_plus1 = 1;
+    nal.rbsp = std::move(rbsp);
+    return nal;
+}
+
+static bool slice_after_sps_change(uint32_t log2_parallel_merge_level_minus2) {
+    ParameterSetManager mgr;
+    SpsFields big_ctb;                       // CtbLog2SizeY = 6
+    EXPECT_TRUE(mgr.process_nal(make_nal(NalUnitType::SPS_NUT, build_sps_rbsp(big_ctb))));
+    PpsFields p;
+    p.log2_parallel_merge_level_minus2 = log2_parallel_merge_level_minus2;
+    EXPECT_TRUE(mgr.process_nal(make_nal(NalUnitType::PPS_NUT, build_pps_rbsp(p))));
+
+    SpsFields small_ctb;
+    small_ctb.log2_diff_cb = 2;              // CtbLog2SizeY = 5: merge level up to 3
+    EXPECT_TRUE(mgr.process_nal(make_nal(NalUnitType::SPS_NUT, build_sps_rbsp(small_ctb))));
+
+    BitWriter w;
+    put_idr_prefix(w);
+    w.put_se(0);                             // slice_qp_delta
+    w.put_bit(1);                            // slice_loop_filter_across_slices_enabled_flag
+    SliceHeader sh;
+    return mgr.parse_slice_header(sh, make_nal(NalUnitType::IDR_W_RADL, w.finish()));
+}
+
+TEST(ParameterSetActivation, KeepsAPpsStillValidAgainstTheNewSps) {
+    EXPECT_TRUE(slice_after_sps_change(3));
+}
+
+TEST(ParameterSetActivation, DropsAPpsThatFailsAgainstTheNewSps) {
+    EXPECT_FALSE(slice_after_sps_change(4));
 }

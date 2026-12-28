@@ -16,6 +16,26 @@ static bool parse_pred_weight_table(BitstreamReader& bs, PredWeightTable& pwt,
         pwt.delta_chroma_log2_weight_denom = bs.read_se();
     }
 
+    // §7.4.7.3: both denominators in 0..7 — they are shifts below
+    const int64_t chromaDenom = static_cast<int64_t>(pwt.luma_log2_weight_denom) +
+                                pwt.delta_chroma_log2_weight_denom;
+    if (pwt.luma_log2_weight_denom > 7 || chromaDenom < 0 || chromaDenom > 7) {
+        HEVC_LOG(PARSE, "Slice rejected: weight denoms luma=%u chroma=%lld",
+                 pwt.luma_log2_weight_denom, static_cast<long long>(chromaDenom));
+        return false;
+    }
+
+    // §7.4.7.3, high_precision_offsets_enabled_flag = 0: weight deltas and
+    // luma offsets in -128..127, chroma offset deltas in -512..511. Checked
+    // before the int16 narrowing below, which would otherwise wrap them.
+    auto in_range = [](int32_t v, int32_t lo, int32_t hi) { return v >= lo && v <= hi; };
+    bool ok = true;
+    auto read_bounded = [&](int32_t lo, int32_t hi) -> int16_t {
+        int32_t v = bs.read_se();
+        if (!in_range(v, lo, hi)) ok = false;
+        return static_cast<int16_t>(v);
+    };
+
     // L0 luma weight flags
     for (uint32_t i = 0; i <= num_ref_idx_l0; i++) {
         pwt.l0[i].luma_weight_flag = bs.read_flag();
@@ -35,17 +55,17 @@ static bool parse_pred_weight_table(BitstreamReader& bs, PredWeightTable& pwt,
     // L0 weight/offset values — derive final values per spec §7.4.7.3
     for (uint32_t i = 0; i <= num_ref_idx_l0; i++) {
         if (pwt.l0[i].luma_weight_flag) {
-            int16_t delta = static_cast<int16_t>(bs.read_se());
+            int16_t delta = read_bounded(-128, 127);
             pwt.l0[i].luma_weight = static_cast<int16_t>((1 << pwt.luma_log2_weight_denom) + delta);
-            pwt.l0[i].luma_offset = static_cast<int16_t>(bs.read_se());
+            pwt.l0[i].luma_offset = read_bounded(-128, 127);
         } else {
             pwt.l0[i].luma_weight = static_cast<int16_t>(1 << pwt.luma_log2_weight_denom);
             pwt.l0[i].luma_offset = 0;
         }
         if (pwt.l0[i].chroma_weight_flag) {
             for (int j = 0; j < 2; j++) {
-                int16_t delta_weight = static_cast<int16_t>(bs.read_se());
-                int16_t delta_offset = static_cast<int16_t>(bs.read_se());
+                int16_t delta_weight = read_bounded(-128, 127);
+                int16_t delta_offset = read_bounded(-512, 511);
                 pwt.l0[i].chroma_weight[j] = static_cast<int16_t>((1 << chromaLog2WeightDenom) + delta_weight);
                 pwt.l0[i].chroma_offset[j] = static_cast<int16_t>(
                     Clip3(-128, 127,
@@ -73,17 +93,17 @@ static bool parse_pred_weight_table(BitstreamReader& bs, PredWeightTable& pwt,
         }
         for (uint32_t i = 0; i <= num_ref_idx_l1; i++) {
             if (pwt.l1[i].luma_weight_flag) {
-                int16_t delta = static_cast<int16_t>(bs.read_se());
+                int16_t delta = read_bounded(-128, 127);
                 pwt.l1[i].luma_weight = static_cast<int16_t>((1 << pwt.luma_log2_weight_denom) + delta);
-                pwt.l1[i].luma_offset = static_cast<int16_t>(bs.read_se());
+                pwt.l1[i].luma_offset = read_bounded(-128, 127);
             } else {
                 pwt.l1[i].luma_weight = static_cast<int16_t>(1 << pwt.luma_log2_weight_denom);
                 pwt.l1[i].luma_offset = 0;
             }
             if (pwt.l1[i].chroma_weight_flag) {
                 for (int j = 0; j < 2; j++) {
-                    int16_t delta_weight = static_cast<int16_t>(bs.read_se());
-                    int16_t delta_offset = static_cast<int16_t>(bs.read_se());
+                    int16_t delta_weight = read_bounded(-128, 127);
+                    int16_t delta_offset = read_bounded(-512, 511);
                     pwt.l1[i].chroma_weight[j] = static_cast<int16_t>((1 << chromaLog2WeightDenom) + delta_weight);
                     pwt.l1[i].chroma_offset[j] = static_cast<int16_t>(
                         Clip3(-128, 127,
@@ -99,6 +119,10 @@ static bool parse_pred_weight_table(BitstreamReader& bs, PredWeightTable& pwt,
         }
     }
 
+    if (!ok) {
+        HEVC_LOG(PARSE, "Slice rejected: prediction weight or offset out of range%s", "");
+        return false;
+    }
     return true;
 }
 
@@ -158,6 +182,11 @@ bool SliceHeader::parse(BitstreamReader& bs, const SPS& sps, const PPS& pps,
             }
             if (num_entry_point_offsets > 0) {
                 uint32_t offset_len_minus1 = bs.read_ue();
+                // §7.4.7.1: 0..31 — read_bits takes at most 32
+                if (offset_len_minus1 > 31) {
+                    HEVC_LOG(PARSE, "Slice rejected: offset_len_minus1=%u", offset_len_minus1);
+                    return false;
+                }
                 entry_point_offset_minus1.resize(num_entry_point_offsets);
                 for (uint32_t i = 0; i < num_entry_point_offsets; i++) {
                     entry_point_offset_minus1[i] = bs.read_bits(static_cast<int>(offset_len_minus1) + 1);
@@ -168,6 +197,11 @@ bool SliceHeader::parse(BitstreamReader& bs, const SPS& sps, const PPS& pps,
         // Slice segment header extension
         if (pps.slice_segment_header_extension_present_flag) {
             uint32_t ext_length = bs.read_ue();
+            // §7.4.7.1: 0..256
+            if (ext_length > 256) {
+                HEVC_LOG(PARSE, "Slice rejected: header extension length=%u", ext_length);
+                return false;
+            }
             for (uint32_t i = 0; i < ext_length; i++) {
                 bs.read_bits(8);  // slice_segment_header_extension_data_byte
             }
@@ -190,7 +224,13 @@ bool SliceHeader::parse(BitstreamReader& bs, const SPS& sps, const PPS& pps,
         bs.read_flag();  // slice_reserved_flag[i]
     }
 
-    slice_type = static_cast<SliceType>(bs.read_ue());
+    const uint32_t slice_type_value = bs.read_ue();
+    // §7.4.7.1: 0 (B), 1 (P) or 2 (I)
+    if (slice_type_value > 2) {
+        HEVC_LOG(PARSE, "Slice rejected: slice_type=%u", slice_type_value);
+        return false;
+    }
+    slice_type = static_cast<SliceType>(slice_type_value);
 
     if (pps.output_flag_present_flag) {
         pic_output_flag = bs.read_flag();
@@ -398,18 +438,32 @@ bool SliceHeader::parse(BitstreamReader& bs, const SPS& sps, const PPS& pps,
             if ((collocated_from_l0_flag && num_ref_idx_l0_active_minus1 > 0) ||
                 (!collocated_from_l0_flag && num_ref_idx_l1_active_minus1 > 0)) {
                 collocated_ref_idx = bs.read_ue();
+                // §7.4.7.1: indexes the list it is taken from
+                const uint32_t maxIdx = collocated_from_l0_flag ? num_ref_idx_l0_active_minus1
+                                                                : num_ref_idx_l1_active_minus1;
+                if (collocated_ref_idx > maxIdx) {
+                    HEVC_LOG(PARSE, "Slice rejected: collocated_ref_idx=%u > %u",
+                             collocated_ref_idx, maxIdx);
+                    return false;
+                }
             }
         }
 
         // Prediction weight table
         if ((pps.weighted_pred_flag && slice_type == SliceType::P) ||
             (pps.weighted_bipred_flag && slice_type == SliceType::B)) {
-            parse_pred_weight_table(bs, pred_weight_table, sps, slice_type,
-                                    num_ref_idx_l0_active_minus1,
-                                    num_ref_idx_l1_active_minus1);
+            if (!parse_pred_weight_table(bs, pred_weight_table, sps, slice_type,
+                                         num_ref_idx_l0_active_minus1,
+                                         num_ref_idx_l1_active_minus1)) return false;
         }
 
         five_minus_max_num_merge_cand = bs.read_ue();
+        // §7.4.7.1: MaxNumMergeCand in 1..5 — it sizes the merge candidate list
+        if (five_minus_max_num_merge_cand > 4) {
+            HEVC_LOG(PARSE, "Slice rejected: five_minus_max_num_merge_cand=%u",
+                     five_minus_max_num_merge_cand);
+            return false;
+        }
         MaxNumMergeCand = 5 - static_cast<int>(five_minus_max_num_merge_cand);
 
         // motion_vector_resolution_control_idc == 2: use_integer_mv_flag
@@ -418,11 +472,30 @@ bool SliceHeader::parse(BitstreamReader& bs, const SPS& sps, const PPS& pps,
 
     // QP
     slice_qp_delta = bs.read_se();
-    SliceQpY = 26 + pps.init_qp_minus26 + slice_qp_delta;
+    // §7.4.7.1: SliceQpY in -QpBdOffsetY..51. 64-bit sum: slice_qp_delta is
+    // an se(v) and could overflow the int addition.
+    {
+        const int64_t qp = 26 + static_cast<int64_t>(pps.init_qp_minus26) + slice_qp_delta;
+        if (qp < -sps.QpBdOffsetY || qp > 51) {
+            HEVC_LOG(PARSE, "Slice rejected: SliceQpY=%lld", static_cast<long long>(qp));
+            return false;
+        }
+        SliceQpY = static_cast<int>(qp);
+    }
 
     if (pps.pps_slice_chroma_qp_offsets_present_flag) {
         slice_cb_qp_offset = bs.read_se();
         slice_cr_qp_offset = bs.read_se();
+        // §7.4.7.1: -12..12, and so is the sum with the PPS offset
+        auto bad = [](int32_t slice, int32_t pic) {
+            return slice < -12 || slice > 12 || slice + pic < -12 || slice + pic > 12;
+        };
+        if (bad(slice_cb_qp_offset, pps.pps_cb_qp_offset) ||
+            bad(slice_cr_qp_offset, pps.pps_cr_qp_offset)) {
+            HEVC_LOG(PARSE, "Slice rejected: chroma qp offsets cb=%d cr=%d",
+                     slice_cb_qp_offset, slice_cr_qp_offset);
+            return false;
+        }
     }
 
     // cu_chroma_qp_offset_enabled_flag — only if chroma_qp_offset_list_enabled_flag
@@ -441,6 +514,13 @@ bool SliceHeader::parse(BitstreamReader& bs, const SPS& sps, const PPS& pps,
         if (!slice_deblocking_filter_disabled_flag) {
             slice_beta_offset_div2 = bs.read_se();
             slice_tc_offset_div2 = bs.read_se();
+            // §7.4.7.1: -6..6
+            if (slice_beta_offset_div2 < -6 || slice_beta_offset_div2 > 6 ||
+                slice_tc_offset_div2 < -6 || slice_tc_offset_div2 > 6) {
+                HEVC_LOG(PARSE, "Slice rejected: deblocking offsets beta=%d tc=%d",
+                         slice_beta_offset_div2, slice_tc_offset_div2);
+                return false;
+            }
         }
     }
 

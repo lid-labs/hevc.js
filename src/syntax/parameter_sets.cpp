@@ -40,6 +40,10 @@ bool ParameterSetManager::process_nal(const NalUnit& nal) {
 }
 
 bool ParameterSetManager::parse_pps_rbsp(int pps_id) {
+    // A PPS parsed against a replaced SPS must not outlive a failed re-parse:
+    // its tile scan tables are sized for the old picture, and range checks
+    // that depend on the SPS can reject it against the new one.
+    pps_[pps_id].reset();
     const auto& rbsp = pps_rbsp_[pps_id];
     if (rbsp.empty()) return false;
     BitstreamReader peek(rbsp.data(), rbsp.size());

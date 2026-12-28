@@ -537,6 +537,16 @@ bool SPS::parse(BitstreamReader& bs) {
         sub_layer_ordering[i].max_dec_pic_buffering_minus1 = bs.read_ue();
         sub_layer_ordering[i].max_num_reorder_pics = bs.read_ue();
         sub_layer_ordering[i].max_latency_increase_plus1 = bs.read_ue();
+        // §7.4.3.2.1: buffering in 0..MaxDpbSize - 1 (MaxDpbSize <= 16, A.4.2),
+        // reorder in 0..buffering. The DPB bumps on these: an unbounded value
+        // would let decoded pictures pile up without limit.
+        const auto& o = sub_layer_ordering[i];
+        if (o.max_dec_pic_buffering_minus1 > 15 ||
+            o.max_num_reorder_pics > o.max_dec_pic_buffering_minus1) {
+            HEVC_LOG(PARSE, "SPS rejected: sub-layer %d buffering=%u reorder=%u", i,
+                     o.max_dec_pic_buffering_minus1, o.max_num_reorder_pics);
+            return false;
+        }
     }
 
     // Quad-tree config
