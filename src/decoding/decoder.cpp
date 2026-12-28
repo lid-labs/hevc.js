@@ -285,6 +285,8 @@ DecodeStatus Decoder::decode_picture(const std::vector<NalUnit>& nals,
 
     pic->slice_ref_poc.assign(vcl_count, {});
 
+    int next_ctb_ts = 0;  // where the next segment must start, in tile scan
+
     for (size_t s = 0; s < vcl_count; s++) {
         const auto& slice_nal = nals[first_vcl_idx + s];
 
@@ -343,12 +345,27 @@ DecodeStatus Decoder::decode_picture(const std::vector<NalUnit>& nals,
         HEVC_LOG(PARSE, "Slice %zu data starts at bit %zu, remaining=%zu bits",
                  s, bs.bits_read(), bs.bits_remaining());
 
+        // §7.4.7.1: a segment starts where the previous one ended. A gap
+        // means a segment was lost, and the picture is incomplete.
+        if (pps->CtbAddrRsToTs[slice_headers[s].slice_segment_address] != next_ctb_ts) {
+            fprintf(stderr, "Error: slice %zu does not start where the previous one ended\n", s);
+            return DecodeStatus::ERROR;
+        }
+
         // Decode slice data
         if (!decode_slice_segment_data(ctx, bs, slice_nal.epb_positions,
                                         slice_header_coded_size)) {
             fprintf(stderr, "Error: failed to decode slice %zu data\n", s);
             return DecodeStatus::ERROR;
         }
+        next_ctb_ts = ctx.slice_end_ctb_ts;
+    }
+
+    // A picture whose segments stop short of its last CTB lost its tail: an
+    // empty or missing slice after the ones decoded. Not output half-decoded.
+    if (next_ctb_ts != sps->PicSizeInCtbsY) {
+        fprintf(stderr, "Error: picture ends at CTB %d of %d\n", next_ctb_ts, sps->PicSizeInCtbsY);
+        return DecodeStatus::ERROR;
     }
 
     // §8.7: In-loop filters — deblocking then SAO (once, after all slices)

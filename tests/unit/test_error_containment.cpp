@@ -245,3 +245,43 @@ TEST(ErrorContainment, GoesOnAfterAParameterSetThatDoesNotParse) {
     EXPECT_EQ(dec.output_pictures().size(), 2 * kPictures);
     EXPECT_EQ(dec.dropped_pictures(), 0u);
 }
+
+// A three-slice picture whose second slice is cut to its NAL header: the
+// first slice alone covers a third of the picture, which must not be output
+// as if it were whole nor kept as a reference (#459 review).
+TEST(ErrorContainment, DropsAPictureWhoseSlicesStopShort) {
+    const auto data = read_file(FIXTURES_DIR "/DBLK_E_VIXS_2.265");
+    NalParser parser;
+    std::vector<std::vector<uint8_t>> nals;
+    for (const auto& nal : parser.parse(data.data(), data.size())) {
+        nals.emplace_back(data.begin() + static_cast<long>(nal.offset),
+                          data.begin() + static_cast<long>(nal.offset + nal.size));
+    }
+    ASSERT_EQ(nals.size(), 27u);
+    nals[3 + 3 + 1] = header_only(nals[3 + 3 + 1]);  // picture 2, slice 2
+    const auto stream = annexb(nals);
+
+    Decoder dec;
+    EXPECT_EQ(dec.decode(stream.data(), stream.size()), DecodeStatus::OK);
+    EXPECT_EQ(dec.output_pictures().size(), 1u);  // the IRAP alone
+    EXPECT_EQ(dec.dpb().pictures().size(), 1u);
+}
+
+// A slice lost in the middle of a picture leaves a gap before the next one
+TEST(ErrorContainment, DropsAPictureWithAMissingMiddleSlice) {
+    const auto data = read_file(FIXTURES_DIR "/DBLK_E_VIXS_2.265");
+    NalParser parser;
+    std::vector<std::vector<uint8_t>> nals;
+    for (const auto& nal : parser.parse(data.data(), data.size())) {
+        nals.emplace_back(data.begin() + static_cast<long>(nal.offset),
+                          data.begin() + static_cast<long>(nal.offset + nal.size));
+    }
+    ASSERT_EQ(nals.size(), 27u);
+    nals.erase(nals.begin() + 3 + 3 + 1);  // picture 2 loses its slice 2
+    const auto stream = annexb(nals);
+
+    Decoder dec;
+    EXPECT_EQ(dec.decode(stream.data(), stream.size()), DecodeStatus::OK);
+    EXPECT_EQ(dec.output_pictures().size(), 1u);
+    EXPECT_EQ(dec.dpb().pictures().size(), 1u);
+}
