@@ -156,7 +156,11 @@ bool BitstreamReader::eof() const {
 }
 
 void BitstreamReader::seek_to_byte(size_t pos) {
-    assert(pos <= size_);
+    // Substream positions come from the stream's entry point offsets: a seek
+    // past the end leaves the reader at the end, as a truncated stream would.
+    // An assert alone vanished in Release, and refill() could then read from
+    // byte_pos_ + 8 wrapped round to a small value on 32-bit size_t (WASM).
+    pos = std::min(pos, size_);
     bit_pos_ = pos * 8;
     byte_pos_ = pos;
     cache_ = 0;

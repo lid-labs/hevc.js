@@ -585,9 +585,16 @@ bool decode_slice_segment_data(DecodingContext& ctx, BitstreamReader& bs,
         substream_byte_pos[0] = slice_data_rbsp_start;
 
         // Cumulative coded offsets from slice data start
+        // Saturated past any valid offset (the coded data is at most the RBSP
+        // plus its emulation prevention bytes): summed in size_t, which is
+        // 32-bit in WASM, offsets past the data would otherwise wrap back
+        // inside it. seek_to_byte() clamps what is left to the end.
+        const uint64_t coded_cap = static_cast<uint64_t>(bs.size()) + epb_positions.size() + 1;
         size_t coded_offset = 0;
         for (uint32_t i = 0; i < sh.num_entry_point_offsets; i++) {
-            coded_offset += sh.entry_point_offset_minus1[i] + 1;
+            const uint64_t next = static_cast<uint64_t>(coded_offset) +
+                                  sh.entry_point_offset_minus1[i] + 1;
+            coded_offset = static_cast<size_t>(std::min(next, coded_cap));
             if (!epb_positions.empty()) {
                 // Convert coded offset to RBSP offset accounting for EP bytes
                 size_t rbsp_off = coded_to_rbsp_offset(coded_offset,
