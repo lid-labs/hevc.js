@@ -95,8 +95,9 @@ npm install @hevcjs/mediabunny-plugin  # Mediabunny (decoding, no player)
 The plugin relies on 3 static files from `@hevcjs/core` (installed as a transitive dependency) that must be served by your web server:
 
 - `transcode-worker.js` — Web Worker (IIFE, standalone)
-- `wasm/hevc-decode.js` — Emscripten glue code
-- `wasm/hevc-decode.wasm` — WASM binary (336 KB, ~115 KB gzipped)
+- `wasm/hevc-decode.js` — WASM glue code
+- `wasm/hevc-decode.wasm` — WASM binary (Rust port, ~326 KB)
+- `wasm/threads/hevc-decode.js` + `.wasm` — optional opt-in multi-threaded WASM build (only needed if you pass `threads` to `HEVCDecoder.create`; requires cross-origin isolation in browsers)
 
 Copy them from `node_modules/@hevcjs/core/dist/` to your public directory:
 
@@ -303,7 +304,7 @@ Each browser has its own decode path on Windows, with different dependencies:
 - **Secure Context** (HTTPS or localhost) — WebCodecs is not available on plain HTTP
 - **WebCodecs VideoEncoder** with H.264 support — this is the main limiting factor
 
-No `Cross-Origin-Embedder-Policy` or `Cross-Origin-Opener-Policy` headers needed — the WASM decoder is single-threaded and doesn't use `SharedArrayBuffer`. Works on any static file server.
+By default the WASM decoder is single-threaded and doesn't use `SharedArrayBuffer`, so no `Cross-Origin-Embedder-Policy` or `Cross-Origin-Opener-Policy` headers are needed — it works on any static file server. The multi-threaded WASM build is strictly opt-in (`HEVCDecoder.create({ threads: N })`, N >= 2) and uses `SharedArrayBuffer` + Workers; in browsers that requires COOP `same-origin` + COEP `require-corp` (and CSP `worker-src blob:`).
 
 ---
 
@@ -426,7 +427,7 @@ Decode speed on an Apple M4 Pro (10 performance + 4 efficiency cores), the three
 
 **1080p transcode** (HEVC decode + H.264 encode, in Chromium through Playwright 1.62, Shaka demo, `ABR 480p/720p/1080p` preset, 1080p variant (SAO) active in every run): 1.8–2.0x real time.
 
-The WASM build has no threads, so the single-threaded native column is the one to compare it with: WASM runs at 71% of native at 1080p and 77-78% at 4K. The native decoder parallelises WPP rows on a pool sized to the core count, which is the third column; a stream without WPP decodes on one thread either way.
+This table measures the default single-threaded WASM build, so the single-threaded native column is the one to compare it with: WASM runs at 71% of native at 1080p and 77-78% at 4K. An opt-in multi-threaded WASM build (WPP rows across Workers) is also provided in `packages/core/wasm/threads/`. The native decoder parallelises WPP rows on a pool sized to the core count, which is the third column; a stream without WPP decodes on one thread either way.
 
 How these were measured, to reproduce or re-run:
 

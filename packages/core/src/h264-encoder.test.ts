@@ -426,3 +426,159 @@ describe("H264Encoder stall check and page suspension (#454)", () => {
     expect(closes).toBe(1);
   });
 });
+
+describe("H264Encoder in-band parameter sets for changing decoderConfig", () => {
+  function avcDescription(sps: number[], pps: number[]): Uint8Array {
+    const out = [
+      1, 0x42, 0x00, 0x1f, 0xff, 0xe1,
+      (sps.length >> 8) & 0xff, sps.length & 0xff, ...sps,
+      1,
+      (pps.length >> 8) & 0xff, pps.length & 0xff, ...pps,
+    ];
+    return new Uint8Array(out);
+  }
+
+  function captureEncodedOutput() {
+    let output: (chunk: EncodedVideoChunk, metadata?: EncodedVideoChunkMetadata) => void =
+      () => { /* not configured yet */ };
+    class FakeVideoEncoder {
+      state = "unconfigured";
+      constructor(init: VideoEncoderInit) {
+        output = init.output as unknown as typeof output;
+      }
+      configure(): void { this.state = "configured"; }
+      encode(): void {}
+      flush(): Promise<void> { return Promise.resolve(); }
+      close(): void { this.state = "closed"; }
+      static isConfigSupported(config: VideoEncoderConfig) {
+        return Promise.resolve({ supported: true, config });
+      }
+    }
+    vi.stubGlobal("VideoEncoder", FakeVideoEncoder);
+    const emit = (
+      bytes: number[],
+      type: "key" | "delta",
+      timestamp: number,
+      description?: Uint8Array,
+    ) => {
+      const data = new Uint8Array(bytes);
+      const chunk = {
+        type,
+        timestamp,
+        duration: 66_667,
+        byteLength: data.byteLength,
+        copyTo(dest: Uint8Array) { dest.set(data); },
+      } as unknown as EncodedVideoChunk;
+      const metadata = description
+        ? { decoderConfig: { description } } as unknown as EncodedVideoChunkMetadata
+        : undefined;
+      output(chunk, metadata);
+    };
+    return { emit };
+  }
+
+  it("keeps the first description for the init segment and leaves the first keyframe unchanged", () => {
+    const { emit } = captureEncodedOutput();
+    const encoder = new H264Encoder({ width: 1280, height: 720 });
+    const first = avcDescription([0x67, 0x42, 0xc0, 0x1f], [0x68, 0xce, 0x3c, 0x80]);
+    let descriptions = 0;
+    encoder.onCodecDescription = () => { descriptions++; };
+    const chunks: Uint8Array[] = [];
+    encoder.onChunk = (chunk) => { chunks.push(chunk.data); };
+
+    const sample = [0, 0, 0, 3, 0x65, 0xb8, 0x00];
+    emit(sample, "key", 0, first);
+
+    expect(encoder.codecDescription).toEqual(first);
+    expect(descriptions).toBe(1);
+    expect(chunks).toEqual([new Uint8Array(sample)]);
+  });
+
+  it("prepends a new SPS/PPS ahead of a later keyframe using the AVC length-prefix size", () => {
+    const { emit } = captureEncodedOutput();
+    const encoder = new H264Encoder({ width: 1280, height: 720 });
+    const first = avcDescription([0x67, 0x42, 0xc0, 0x1f], [0x68, 0xce, 0x3c, 0x80]);
+    const sps1 = [0x67, 0x42, 0xc0, 0x1f, 0xaa];
+    const pps1 = [0x68, 0x48, 0xe3, 0xc8];
+    const second = avcDescription(sps1, pps1);
+    let descriptions = 0;
+    encoder.onCodecDescription = () => { descriptions++; };
+    const chunks: Uint8Array[] = [];
+    encoder.onChunk = (chunk) => { chunks.push(chunk.data); };
+
+    emit([0, 0, 0, 3, 0x65, 0xb8, 0x00], "key", 0, first);
+    const sample2 = [0, 0, 0, 3, 0x65, 0xb4, 0x01];
+    emit(sample2, "key", 2_000_000, second);
+
+    const expected = new Uint8Array([
+      0, 0, 0, sps1.length, ...sps1,
+      0, 0, 0, pps1.length, ...pps1,
+      ...sample2,
+    ]);
+    expect(chunks[1]).toEqual(expected);
+    // The init segment still uses the first avcC, and the callback is not re-fired.
+    expect(encoder.codecDescription).toEqual(first);
+    expect(descriptions).toBe(1);
+  });
+
+  it("does not repeat parameter sets when a keyframe carries the same description", () => {
+    const { emit } = captureEncodedOutput();
+    const encoder = new H264Encoder({ width: 1280, height: 720 });
+    const first = avcDescription([0x67, 0x42, 0xc0, 0x1f], [0x68, 0xce, 0x3c, 0x80]);
+    const chunks: Uint8Array[] = [];
+    encoder.onChunk = (chunk) => { chunks.push(chunk.data); };
+
+    emit([0, 0, 0, 3, 0x65, 0xb8, 0x00], "key", 0, first);
+    emit([0, 0, 0, 3, 0x61, 0xd0, 0x01], "delta", 66_667);
+    emit([0, 0, 0, 3, 0x65, 0xb8, 0x00], "key", 2_000_000, first);
+
+    expect(chunks[2]).toEqual(new Uint8Array([0, 0, 0, 3, 0x65, 0xb8, 0x00]));
+  });
+
+  it("defers a description seen on a delta chunk until the next keyframe", () => {
+    const { emit } = captureEncodedOutput();
+    const encoder = new H264Encoder({ width: 1280, height: 720 });
+    const first = avcDescription([0x67, 0x42, 0xc0, 0x1f], [0x68, 0xce, 0x3c, 0x80]);
+    const sps1 = [0x67, 0x42, 0xc0, 0x1f, 0xaa];
+    const pps1 = [0x68, 0x48, 0xe3, 0xc8];
+    const second = avcDescription(sps1, pps1);
+    const chunks: Uint8Array[] = [];
+    encoder.onChunk = (chunk) => { chunks.push(chunk.data); };
+
+    emit([0, 0, 0, 3, 0x65, 0xb8, 0x00], "key", 0, first);
+    emit([0, 0, 0, 3, 0x61, 0xd0, 0x01], "delta", 2_000_000, second);
+    emit([0, 0, 0, 3, 0x65, 0xb4, 0x01], "key", 4_000_000, second);
+
+    expect(chunks[1]).toEqual(new Uint8Array([0, 0, 0, 3, 0x61, 0xd0, 0x01]));
+    expect(chunks[2]).toEqual(new Uint8Array([
+      0, 0, 0, sps1.length, ...sps1,
+      0, 0, 0, pps1.length, ...pps1,
+      0, 0, 0, 3, 0x65, 0xb4, 0x01,
+    ]));
+  });
+
+  it("copies a description that is a view into a larger buffer", () => {
+    const { emit } = captureEncodedOutput();
+    const encoder = new H264Encoder({ width: 1280, height: 720 });
+    const first = avcDescription([0x67, 0x42, 0xc0, 0x1f], [0x68, 0xce, 0x3c, 0x80]);
+    const padded = new Uint8Array(first.byteLength + 8);
+    padded.set(first, 4);
+    const view = new Uint8Array(padded.buffer, 4, first.byteLength);
+    emit([0, 0, 0, 3, 0x65, 0xb8, 0x00], "key", 0, view);
+    expect(encoder.codecDescription).toEqual(first);
+  });
+
+  it("ignores a malformed later description without dropping the chunk", () => {
+    const { emit } = captureEncodedOutput();
+    const encoder = new H264Encoder({ width: 1280, height: 720 });
+    const first = avcDescription([0x67, 0x42, 0xc0, 0x1f], [0x68, 0xce, 0x3c, 0x80]);
+    const chunks: Uint8Array[] = [];
+    encoder.onChunk = (chunk) => { chunks.push(chunk.data); };
+
+    emit([0, 0, 0, 3, 0x65, 0xb8, 0x00], "key", 0, first);
+    const bad = new Uint8Array([1, 0x42, 0, 0x1f, 0xff, 0xe1, 0xff, 0xff]);
+    emit([0, 0, 0, 3, 0x65, 0xb4, 0x01], "key", 2_000_000, bad);
+
+    expect(chunks[1]).toEqual(new Uint8Array([0, 0, 0, 3, 0x65, 0xb4, 0x01]));
+  });
+});

@@ -75,9 +75,16 @@ export class HEVCDecoder {
    * Create a new decoder instance. Loads the WASM module.
    */
   static async create(options?: DecoderOptions): Promise<HEVCDecoder> {
+    const wasmUrl = options?.wasmUrl ??
+      (options?.threads !== undefined ? "./wasm/threads/hevc-decode.js" : "./wasm/hevc-decode.js");
     const factoryOpts: Record<string, unknown> = {};
-    if (options?.wasmBinaryUrl) {
-      factoryOpts.locateFile = () => options.wasmBinaryUrl;
+    if (options?.threads !== undefined) {
+      factoryOpts.threads = options.threads;
+    }
+    const wasmBinaryUrl = options?.wasmBinaryUrl ??
+      wasmUrl.replace(/\.js(\?.*)?$/, ".wasm$1");
+    if (wasmBinaryUrl !== wasmUrl) {
+      factoryOpts.locateFile = () => wasmBinaryUrl;
     }
 
     // 1. Check for globally loaded Emscripten module (via <script> tag)
@@ -89,9 +96,9 @@ export class HEVCDecoder {
     }
 
     // 2. Try dynamic import (works with bundlers like Vite/Webpack)
-    const wasmUrl = options?.wasmUrl ?? "./wasm/hevc-decode.js";
     const mod = await import(/* @vite-ignore */ wasmUrl);
-    const fn = mod.default ?? mod;
+    // A classic script (no ESM exports) installs the factory on globalThis.
+    const fn = mod.default ?? mod.HEVCDecoderModule ?? g.HEVCDecoderModule ?? mod;
     const module = await (fn(factoryOpts) as Promise<EmscriptenModule>);
     return new HEVCDecoder(module);
   }

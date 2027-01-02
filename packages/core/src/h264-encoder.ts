@@ -210,6 +210,89 @@ function buildEncoderConfig(
   };
 }
 
+/**
+ * Copy a WebCodecs decoder description into a standalone Uint8Array. The
+ * supplied value may be an ArrayBuffer or a view into a larger buffer.
+ */
+function copyDescription(desc: AllowSharedBufferSource): Uint8Array | null {
+  if (desc instanceof ArrayBuffer) return new Uint8Array(desc.slice(0));
+  if (ArrayBuffer.isView(desc)) {
+    const view = desc as ArrayBufferView;
+    const out = new Uint8Array(view.byteLength);
+    out.set(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+    return out;
+  }
+  return null;
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+interface AvcConfig {
+  nalLengthSize: number;
+  nalUnits: Uint8Array[];
+}
+
+/**
+ * Read the SPS/PPS NAL units out of an AVCDecoderConfigurationRecord (the
+ * `metadata.decoderConfig.description` WebCodecs hands out). Returns null for
+ * anything that is not a well-formed avcC record.
+ */
+function parseAvcConfig(desc: Uint8Array): AvcConfig | null {
+  if (desc.byteLength < 7 || desc[0] !== 1) return null;
+  const nalLengthSize = (desc[4]! & 0x03) + 1;
+  const nalUnits: Uint8Array[] = [];
+  let offset = 5;
+
+  const readUnits = (count: number): boolean => {
+    for (let i = 0; i < count; i++) {
+      if (offset + 2 > desc.byteLength) return false;
+      const length = (desc[offset]! << 8) | desc[offset + 1]!;
+      offset += 2;
+      if (length === 0 || offset + length > desc.byteLength) return false;
+      nalUnits.push(desc.subarray(offset, offset + length));
+      offset += length;
+    }
+    return true;
+  };
+
+  const numSps = desc[offset++]! & 0x1f;
+  if (!readUnits(numSps)) return null;
+  if (offset >= desc.byteLength) return null;
+  const numPps = desc[offset++]!;
+  if (!readUnits(numPps)) return null;
+  return nalUnits.length > 0 ? { nalLengthSize, nalUnits } : null;
+}
+
+/**
+ * Prepend parameter-set NAL units to an AVC sample, using the sample's
+ * length-prefix size, so a decoder picks up the new SPS/PPS before the slice
+ * that references them.
+ */
+function prependParameterSets(data: Uint8Array, config: AvcConfig): Uint8Array {
+  const { nalLengthSize, nalUnits } = config;
+  const prefixBytes = nalUnits.reduce((sum, n) => sum + nalLengthSize + n.byteLength, 0);
+  const out = new Uint8Array(prefixBytes + data.byteLength);
+  let offset = 0;
+  for (const nal of nalUnits) {
+    let len = nal.byteLength;
+    for (let i = nalLengthSize - 1; i >= 0; i--) {
+      out[offset + i] = len & 0xff;
+      len = Math.floor(len / 256);
+    }
+    offset += nalLengthSize;
+    out.set(nal, offset);
+    offset += nal.byteLength;
+  }
+  out.set(data, offset);
+  return out;
+}
+
 export class H264Encoder {
   private _encoder: VideoEncoder;
   private _width: number;
@@ -217,6 +300,11 @@ export class H264Encoder {
   private _fps: number;
   private _latencyMode: LatencyMode;
   private _codecDescription: Uint8Array | null = null;
+  /**
+   * Last avcC whose parameter sets the decoder has seen: either in the init
+   * segment (the first description) or prepended in-band to a later keyframe.
+   */
+  private _parameterSetDescription: Uint8Array | null = null;
   /** Set by the encoder's error callback; surfaced by flush() and encode(). */
   private _error: Error | null = null;
   /** When the encoder last returned a chunk, for flush()'s stall check. */
@@ -477,22 +565,36 @@ export class H264Encoder {
 
   private _handleOutput(chunk: EncodedVideoChunk, metadata?: EncodedVideoChunkMetadata): void {
     this._lastOutputAt = Date.now();
-    // Capture codec description (avcC) from first chunk with decoderConfig
-    if (metadata?.decoderConfig?.description && !this._codecDescription) {
-      const desc = metadata.decoderConfig.description;
-      if (desc instanceof ArrayBuffer) {
-        this._codecDescription = new Uint8Array(desc);
-      } else if (desc instanceof Uint8Array) {
-        this._codecDescription = new Uint8Array(desc);
-      } else if (ArrayBuffer.isView(desc)) {
-        this._codecDescription = new Uint8Array((desc as ArrayBufferView).buffer);
-      }
-      this.onCodecDescription?.(this._codecDescription!);
+    // Capture codec description (avcC) from first chunk with decoderConfig.
+    // It becomes the avcC of the init segment; later descriptions are handled
+    // in-band below.
+    const description = metadata?.decoderConfig?.description;
+    const desc = description ? copyDescription(description) : null;
+    if (desc && !this._codecDescription) {
+      this._codecDescription = desc;
+      this._parameterSetDescription = desc;
+      this.onCodecDescription?.(this._codecDescription);
     }
 
     // Extract chunk data
-    const data = new Uint8Array(chunk.byteLength);
+    let data: Uint8Array = new Uint8Array(chunk.byteLength);
     chunk.copyTo(data);
+
+    // Some backends (Chromium's OpenH264 wrapper, for one) emit a fresh
+    // SPS/PPS with a new PPS id on every forced keyframe: the first one is
+    // captured in the init segment's avcC, but the decoder never sees the
+    // later parameter sets, so its next IDR fails with "non-existing PPS
+    // referenced". Carry those parameter sets in-band ahead of the slice.
+    if (
+      desc && chunk.type === "key" && this._codecDescription &&
+      this._parameterSetDescription && !bytesEqual(desc, this._parameterSetDescription)
+    ) {
+      const config = parseAvcConfig(desc);
+      if (config) {
+        data = prependParameterSets(data, config);
+        this._parameterSetDescription = desc;
+      }
+    }
 
     const encoded: EncodedChunk = {
       data,

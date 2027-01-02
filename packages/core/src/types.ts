@@ -73,11 +73,20 @@ export interface DecoderOptions {
   wasmUrl?: string;
   /** URL to the .wasm binary. Auto-resolved if omitted. */
   wasmBinaryUrl?: string;
+  /**
+   * Worker count for the multi-threaded WASM build (WPP row parallelism).
+   * Requires the threads artifact (`wasm/threads/hevc-decode.js`) and
+   * SharedArrayBuffer — browsers must be served cross-origin isolated
+   * (COOP `same-origin` + COEP `require-corp`). When omitted, the regular
+   * single-threaded artifact is used. `0` disables workers (main thread only);
+   * the default worker count is picked from the reported CPU count (1-4).
+   */
+  threads?: number;
 }
 
 /** Worker message types (main → worker) */
 export type WorkerRequest =
-  | { type: "init"; wasmUrl: string }
+  | { type: "init"; wasmUrl: string; threads?: number }
   | { type: "decode"; data: ArrayBuffer }
   | { type: "feed"; data: ArrayBuffer }
   | { type: "drain" }

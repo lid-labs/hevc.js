@@ -48,7 +48,9 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       const ModuleFactory = (self as unknown as Record<string, unknown>).HEVCDecoderModule as (
         opts?: Record<string, unknown>,
       ) => Promise<EmscriptenModule>;
-      const m = await ModuleFactory();
+      const factoryOpts: Record<string, unknown> = {};
+      if (e.data.threads !== undefined) factoryOpts.threads = e.data.threads;
+      const m = await ModuleFactory(factoryOpts);
 
       const api: DecoderAPI = {
         create: m.cwrap("hevc_decoder_create", "number", []) as () => number,
