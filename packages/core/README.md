@@ -15,8 +15,9 @@ npm install @hevcjs/core
 The package includes 3 static files that must be served by your web server:
 
 - `transcode-worker.js` — Web Worker (IIFE, standalone)
-- `wasm/hevc-decode.js` — Emscripten glue code
-- `wasm/hevc-decode.wasm` — WASM binary (336 KB, ~115 KB gzipped)
+- `wasm/hevc-decode.js` — WASM glue code
+- `wasm/hevc-decode.wasm` — WASM binary (Rust port, ~326 KB)
+- `wasm/threads/hevc-decode.js` + `.wasm` — optional opt-in multi-threaded WASM build (only needed when passing `threads` to `HEVCDecoder.create`)
 
 Copy them from `node_modules/@hevcjs/core/dist/` to your public/static directory:
 
@@ -24,6 +25,8 @@ Copy them from `node_modules/@hevcjs/core/dist/` to your public/static directory
 cp node_modules/@hevcjs/core/dist/transcode-worker.js public/
 cp node_modules/@hevcjs/core/dist/wasm/hevc-decode.js public/
 cp node_modules/@hevcjs/core/dist/wasm/hevc-decode.wasm public/
+# only if you use { threads: N }:
+cp -r node_modules/@hevcjs/core/dist/wasm/threads public/wasm/threads
 ```
 
 Adjust the destination to match your project structure (`public/`, `static/`, `dist/`, etc.).
@@ -111,6 +114,16 @@ decoder.destroy();
 ```
 
 A picture that fails to decode is dropped, and so are the pictures after it until the next IRAP picture, since they may reference it; the rest of the buffer is still decoded. `decode()` and `feed()` throw only when a call decoded no picture and dropped at least one. `decoder.droppedPictures` counts the pictures dropped since the decoder was created, which tells a damaged stream — an IP camera over RTSP, a live source joined mid-stream — from a healthy one. Dropped pictures are not reported by `takeSuppressedPictures()`, and one that failed in its slice header has no known POC: a caller that maps output frames onto per-sample timestamps should feed one access unit per call, so that each dropped picture throws on its own sample.
+
+### Multi-threaded WASM (opt-in)
+
+The default WASM decoder is single-threaded and needs no special headers. To decode WPP rows across a Worker pool, pass `threads` (worker count; values >= 2 enable parallelism):
+
+```js
+const decoder = await HEVCDecoder.create({ threads: 3 });
+```
+
+Passing `threads` selects the `./wasm/threads/hevc-decode.js` / `.wasm` artifact by default and forwards the option to the factory (`threads: 0` or `1` keeps it on the main thread). Loading the threads artifact without `threads` (and without the Node `HEVC_THREADS` env variable) also runs single-threaded. In browsers the threads build needs cross-origin isolation (`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`) so `SharedArrayBuffer` is available, and CSP must allow `worker-src blob:`. In Node it uses `node:worker_threads` automatically. Streams without WPP row entry points may not speed up and stay on one thread.
 
 ### Compute-aware ABR primitives
 

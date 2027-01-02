@@ -94,8 +94,9 @@ npm install @hevcjs/hlsjs-plugin    # hls.js
 插件依赖 `@hevcjs/core`(作为传递依赖自动安装)中的 3 个静态文件,这些文件必须由你的 Web 服务器提供:
 
 - `transcode-worker.js` — Web Worker(IIFE 格式,独立运行)
-- `wasm/hevc-decode.js` — Emscripten 胶水代码
-- `wasm/hevc-decode.wasm` — WASM 二进制文件(336 KB,gzip 后约 115 KB)
+- `wasm/hevc-decode.js` — WASM 胶水代码
+- `wasm/hevc-decode.wasm` — WASM 二进制文件(Rust 移植版,约 326 KB)
+- `wasm/threads/hevc-decode.js` + `.wasm` — 可选的显式开启多线程 WASM 构建(只有向 `HEVCDecoder.create` 传 `threads` 时才需要;浏览器中需要跨源隔离)
 
 将它们从 `node_modules/@hevcjs/core/dist/` 复制到你的公共目录:
 
@@ -312,7 +313,7 @@ pnpm build:wasm
 
 **1080p 转码**(HEVC 解码 + H.264 编码,通过 Playwright 1.62 在 Chromium 中运行,Shaka 演示页,`ABR 480p/720p/1080p` 预设,每次运行中均为 1080p 码流(SAO)):1.8–2.0 倍实时。
 
-WASM 构建没有线程,因此应与单线程原生列对比:WASM 在 1080p 下达到原生的 71%,在 4K 下为 77-78%。原生解码器在一个与核心数相同大小的线程池上并行解码 WPP 行,即第三列;没有 WPP 的码流在两种情况下都只用一个线程。
+上表测的是默认单线程 WASM 构建,因此应与单线程原生列对比:WASM 在 1080p 下达到原生的 71%,在 4K 下为 77-78%。此外 `packages/core/wasm/threads/` 还提供显式开启的 WASM 多线程构建(按 WPP 行跨 Worker 并行)。原生解码器在一个与核心数相同大小的线程池上并行解码 WPP 行,即第三列;没有 WPP 的码流在两种情况下都只用一个线程。
 
 测量方法(英文 README 中有完整说明):原生为 Release 构建(Apple clang 17.0.0),`hevc-bench <file> -n 7`,取三轮中的最佳值;单线程列使用 `HEVC_THREADS=1` 运行,WPP 多线程列的线程池大小等于核心数。`hevc-bench` 只计时解码本身;2026-10-30 之前公布的数字来自 `hevc-decode <file> -o /dev/null`,其报告的时间还包含写出帧,在同一二进制上慢约 20%(同机同日,`bbb1080_50f.265` 为 320 ms 对 264 ms),因此本表与早先的表不可比。当日机器上有其他负载,故每个数字取多次运行中的最佳值而非中位数:外部负载只会让某次运行更慢,因此这些是下界。WASM 为发布的 `packages/core/wasm/hevc-decode.wasm`(emsdk 6.0.8),在 Node 24.4.1 上运行 `node tools/bench_wasm.cjs <file> packages/core/wasm`,取三次(每次取 3 次中最佳)的最佳值;这不是在 Chrome 内的测量。转码数据来自 `tests/e2e/compute-cap.spec.ts` 未限速用例输出的 `speedX`,3 次运行,共 6 个 2 秒分片。
 
